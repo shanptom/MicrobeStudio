@@ -65,8 +65,8 @@ ui <- semanticPage(
             '</div>'
           );
 
-          // Trigger Shiny file input binding
-          $(input).trigger('change');
+          // Shiny already listens for this change event. Triggering it again here
+          // would call this function recursively and abort the upload.
         } else {
           // Clear selection
           displayInput.val('');
