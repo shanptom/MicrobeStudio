@@ -255,7 +255,7 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
 
     # Get group variable
     group_col <- input$mantel_group
-    group_vals <- unique(sample_data(final_physeq())[[group_col]])
+    group_vals <- as.character(unique(stats::na.omit(sample_data(final_physeq())[[group_col]])))
 
     # Get the full metadata data frame
     meta_df <- as.data.frame(sample_data(final_physeq()))
@@ -263,62 +263,46 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     # Find the numeric indices of the selected column names
     selected_indices <- which(names(meta_df) %in% input$numeric_cols)
 
+    if (length(selected_indices) < 2) {
+      showNotification("Select at least two numeric columns for the Mantel plot.", type = "error")
+      return(NULL)
+    }
+
     if (length(group_vals) < 2) {
       showNotification("You need at least two groups to compare.", type = "error")
       return(NULL)
     }
 
-    # Pre-allocate results
-    mantel_tables <- list()
+    # A failed test must show a message, not end the user's session
+    tryCatch({
+      # Pre-allocate results
+      mantel_tables <- list()
 
-    for (g in group_vals) {
-      d <- clone(dataset)
-      d$sample_table <- d$sample_table[d$sample_table[[group_col]] == g, ]
-      d$tidy_dataset()
-      d$cal_betadiv()
+      for (g in group_vals) {
+        d <- clone(dataset)
+        d$sample_table <- d$sample_table[d$sample_table[[group_col]] == g, ]
+        d$tidy_dataset()
+        d$cal_betadiv()
 
-      t <- trans_env$new(dataset = d, env_cols = selected_indices)
-      t$cal_mantel(use_measure = "bray", partial_mantel = TRUE)
+        t <- trans_env$new(dataset = d, env_cols = selected_indices)
+        t$cal_mantel(use_measure = "bray", partial_mantel = TRUE)
 
-      x <- data.frame(spec = g, t$res_mantel)[, c(1, 3, 6, 8)]
-      colnames(x) <- c("spec", "env", "r", "p.value")
-      x <- x %>% mutate(
-        rd = cut(r, breaks = c(-Inf, 0.3, 0.6, Inf), labels = c("< 0.3", "0.3 - 0.6", ">= 0.6")),
-        pd = cut(p.value, breaks = c(-Inf, 0.01, 0.05, Inf), labels = c("< 0.01", "0.01 - 0.05", ">= 0.05"))
-      )
+        res <- data.frame(t$res_mantel) # makes column names syntactic
+        x <- data.frame(spec = g, env = res$Variables, r = res$Correlation.coefficient, p.value = res$p.adjusted)
 
-      mantel_tables[[g]] <- x
-    }
+        mantel_tables[[g]] <- x
+      }
 
-    combined_table <- do.call(rbind, mantel_tables)
+      combined_table <- do.call(rbind, mantel_tables)
 
-    # The heatmap shows correlations across all samples, not just the first group
-    env_all <- trans_env$new(dataset = dataset, env_cols = selected_indices)$data_env
+      # The heatmap shows correlations across all samples, not just the first group
+      env_all <- trans_env$new(dataset = dataset, env_cols = selected_indices)$data_env
 
-    # ggcor >= 1.0 API: qcorrplot(correlate(x)) replaces quickcor(x), and
-    # geom_couple() replaces anno_link(); the link table needs `spec` and `env` columns.
-    MantCorr.Sn <- qcorrplot(correlate(env_all, method = "pearson"),
-      type = "upper", diag = TRUE
-    ) +
-      geom_tile(color = "white") + scale_fill_distiller(palette = "RdBu", direction = 1, limits = c(-1, 1)) +
-      geom_couple(aes(colour = pd, size = rd), data = combined_table, curvature = 0.1) +
-      # Named values: an unnamed vector is matched by position to the levels that are
-      # present, which colours non-significant links as significant when a level is absent.
-      scale_size_manual(values = c("< 0.3" = 0.5, "0.3 - 0.6" = 1.5, ">= 0.6" = 3)) +
-      scale_colour_manual(values = c("< 0.01" = "#D95F02", "0.01 - 0.05" = "#1B9E77", ">= 0.05" = "#A2A2A288")) +
-      guides(
-        size = guide_legend(title = "Mantel's r", override.aes = list(colour = "grey35"), order = 2),
-        colour = guide_legend(title = "Mantel's p (adjusted)", override.aes = list(size = 3), order = 1),
-        fill = guide_colorbar(title = "Pearson's r", order = 3)
-      ) +
-      theme(
-        axis.text.x = element_text(size = 12, angle = 45, hjust = 1),
-        axis.text.y = element_text(size = 12),
-        legend.title = element_text(size = 12),
-        legend.text = element_text(size = 10)
-      )
-
-    mantel_plot_obj(MantCorr.Sn)
+      mantel_plot_obj(plot_mantel(as.data.frame(env_all), combined_table))
+    }, error = function(e) {
+      mantel_plot_obj(NULL)
+      showNotification(paste("Mantel test failed:", conditionMessage(e)), type = "error", duration = 12)
+    })
   })
   output$mantel_plot <- renderPlot({
     req(mantel_plot_obj())
