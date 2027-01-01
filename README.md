@@ -150,4 +150,4 @@ We also acknowledge the extensive use of `shiny`, `shinyjs`, `ggcor`, `RColorBre
 ## 🧪 Development
 
 - Core functions (input validation, normalization, provenance) live in `R/` and are covered by `testthat` tests: `Rscript tests/testthat.R`.
-- Usage analytics are **off by default**. A server operator can enable them with `MICROBESTUDIO_TELEMETRY=1` (optional `MICROBESTUDIO_TELEMETRY_DB=/path/to.sqlite`); nothing is recorded until the user accepts the consent dialog, and no IP address or location is stored.
+- Usage analytics are **off by default**. A server operator can enable them with `MICROBESTUDIO_TELEMETRY=1` (optional `MICROBESTUDIO_TELEMETRY_DB=/path/to.sqlite`); before the user accepts the consent dialog only an anonymous daily visit count is kept. Country is estimated from the browser's timezone; no IP address or city is read or stored. On a server, keep the database outside the release folder.

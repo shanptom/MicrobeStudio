@@ -30,12 +30,14 @@ source("src/modules/metadata_server.R", local = TRUE)
 source("src/modules/regression_server.R", local = TRUE)
 source("src/modules/indicator_server.R", local = TRUE)
 
-# Initialize telemetry with multi-user support
+# NULL unless the operator enabled telemetry (MICROBESTUDIO_TELEMETRY=1)
 telemetry <- initialize_telemetry()
 
 server <- function(input, output, session) {
-  # Telemetry is opt-in (MICROBESTUDIO_TELEMETRY=1) and only starts after the
-  # user consents (see data_consent handler below). `telemetry` is NULL when off.
+  # Before consent only an anonymous daily total is kept. The telemetry session
+  # starts when the user agrees (see the data_consent handler below).
+  count_visit(telemetry)
+
   # End telemetry session on disconnect (calculate session duration)
   session$onSessionEnded(function() {
     end_telemetry_session(telemetry, session)
@@ -62,9 +64,7 @@ server <- function(input, output, session) {
   observeEvent(input$data_consent, {
     if (isTRUE(input$data_consent)) {
       data_consent_given(TRUE)
-      if (is.null(session$userData$session_uuid)) {
-        start_telemetry_session(telemetry, session)
-      }
+      start_telemetry_session(telemetry, session, input$client_info)
       # Now navigate to the upload tab
       session$sendCustomMessage("showTab", "upload")
     }

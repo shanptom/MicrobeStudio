@@ -20,7 +20,6 @@ ui <- semanticPage(
   theme = NULL, # Using custom CSS instead
 
   useShinyjs(),
-  use_telemetry(),
 
   # Custom head content
   tags$head(
@@ -260,6 +259,18 @@ ui <- semanticPage(
         $(document).on('click', '#consent-agree-btn', function() {
           window._dataConsentGiven = true;
           $('#consent-overlay').removeClass('active');
+          // Coarse details only; the full user agent is never sent as data
+          var ua = navigator.userAgent, tz = '';
+          try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch(e) {}
+          Shiny.setInputValue('client_info', {
+            timezone: tz,
+            browser: /Edg/.test(ua) ? 'Edge' : /OPR/.test(ua) ? 'Opera' :
+              /Firefox|FxiOS/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' :
+              /Safari/.test(ua) ? 'Safari' : 'Unknown',
+            os: /Android/.test(ua) ? 'Android' : /iPhone|iPad|iPod/.test(ua) ? 'iOS' :
+              /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'macOS' :
+              /Linux|CrOS/.test(ua) ? 'Linux' : 'Unknown'
+          });
           Shiny.setInputValue('data_consent', true, {priority: 'event'});
           // If user clicked Try Demo Data before consent, trigger it now
           if (window._pendingDemoLoad) {
@@ -1497,10 +1508,12 @@ ui <- semanticPage(
           class = "consent-section",
           h4(tags$i(class = "fas fa-chart-bar"), " What We Collect"),
           tags$ul(
-            tags$li("Anonymous usage patterns (which tools and tabs you use)"),
-            tags$li("Session duration and general workflow statistics"),
-            tags$li("Browser and operating system family"),
-            tags$li("Collected only if the server operator enabled analytics")
+            tags$li("If you agree: which tools and tabs you use, under a random session ID"),
+            tags$li("If you agree: when your session started and ended"),
+            tags$li("If you agree: your country, estimated from your browser's timezone"),
+            tags$li("If you agree: browser and operating system family"),
+            tags$li("For every visit: a daily count of how often the app is opened, with nothing about you"),
+            tags$li("All of this only if the server operator enabled analytics")
           )
         ),
         div(
@@ -1508,7 +1521,7 @@ ui <- semanticPage(
           h4(tags$i(class = "fas fa-lock"), " What We Do NOT Collect"),
           tags$ul(
             tags$li("Your uploaded data files or their contents"),
-            tags$li("Personal information (name, email) or your IP address / location"),
+            tags$li("Your name, email, IP address or city"),
             tags$li("Analysis results or parameter choices"),
             tags$li("Any data that could identify you personally")
           )
@@ -1525,7 +1538,7 @@ ui <- semanticPage(
         div(
           class = "consent-note",
           tags$i(class = "fas fa-info-circle"),
-          " This data helps us improve MicrobeStudio. All analytics are aggregated and anonymous."
+          " This data helps us improve MicrobeStudio. Fonts, icons and some scripts load from outside providers (such as Google Fonts and cdnjs), which see your IP address when your browser requests them."
         )
       ),
       div(
