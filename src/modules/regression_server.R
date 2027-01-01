@@ -33,21 +33,6 @@ regression_server <- function(input, output, session, final_physeq, analysis_rea
     )
   })
 
-  # Update environment variable selector when data is ready and tab is active (numeric-only)
-  observe({
-    req(analysis_ready(), final_physeq())
-    if (!identical(input$current_tab, "regression")) {
-      return()
-    }
-    # Use numeric columns from microeco dataset's sample_table
-    st <- meco_dataset()$sample_table
-    numeric_cols <- names(st)[sapply(st, is.numeric)]
-    updateSelectInput(session, "env_var",
-      choices = numeric_cols,
-      selected = if (length(numeric_cols) > 0) numeric_cols[1] else NULL
-    )
-  })
-
   # Taxonomic rank selector for regression
   output$tax_rank_selector_regression <- renderUI({
     req(final_physeq())
@@ -79,11 +64,8 @@ regression_server <- function(input, output, session, final_physeq, analysis_rea
   })
 
   # Regression plot
-  output$regression_plot <- renderPlot({
-    req(input$run_scatter)
-    if (!analysis_ready() || is.null(final_physeq())) {
-      return(NULL)
-    }
+  regression_plot_obj <- reactive({
+    req(input$run_scatter, analysis_ready(), final_physeq())
     req(input$tax_rank_regression, input$selected_taxon, input$env_var, input$point_size, input$text_size)
 
     # Prepare dataset and env object
@@ -133,6 +115,10 @@ regression_server <- function(input, output, session, final_physeq, analysis_rea
         text = element_text(size = input$text_size) # This should cover annotations like equations
       )
 
+    p
+  })
+  output$regression_plot <- renderPlot({
+    p <- regression_plot_obj()
     print(p)
   })
 
@@ -151,38 +137,9 @@ regression_server <- function(input, output, session, final_physeq, analysis_rea
     content = function(file) {
       tryCatch(
         {
-          pdf(file, width = 10, height = 8)
-          # Re-render the plot into PDF device
-          req(final_physeq(), input$env_var, input$selected_taxon, input$tax_rank_regression)
-          dataset <- suppressMessages(file2meco::phyloseq2meco(final_physeq()))
-          env_obj <- trans_env$new(dataset = dataset, env_cols = input$env_var)
-          rank_table <- dataset$taxa_abund[[input$tax_rank_regression]]
-          lineage_vector <- as.numeric(rank_table[input$selected_taxon, ])
-          group_val <- if (input$group == "None") NULL else input$group
-          taxon_parts <- unlist(strsplit(input$selected_taxon, "|", fixed = TRUE))
-          last_taxon <- sub("^[a-zA-Z]__", "", tail(taxon_parts, 1))
-          p <- env_obj$plot_scatterfit(
-            x = lineage_vector, y = input$env_var,
-            point_size = input$point_size,
-            point_alpha = 0.8, line_se = TRUE,
-            shape = group_val, group = group_val,
-            line_se_color = "#A87CA0",
-            label.x.npc = "left", label.y.npc = "top",
-            x_axis_title = last_taxon,
-            y_axis_title = input$env_var
-          ) + theme_classic() +
-            theme(
-              axis.text = element_text(size = input$text_size),
-              axis.title = element_text(size = input$text_size),
-              legend.text = element_text(size = input$text_size),
-              legend.title = element_text(size = input$text_size),
-              text = element_text(size = input$text_size)
-            )
-          print(p)
-          dev.off()
+          save_plot_pdf(file, regression_plot_obj())
         },
         error = function(e) {
-          try(dev.off(), silent = TRUE)
           showNotification(paste("Download failed:", e$message), type = "error")
         }
       )

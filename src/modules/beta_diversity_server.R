@@ -1,7 +1,25 @@
 # Beta Diversity Module Server
 # Handles ordination plots, PERMANOVA, and t-SNE
 
-beta_diversity_server <- function(input, output, session, final_physeq, show_tsne, analysis_ready, telemetry = NULL) {
+beta_diversity_server <- function(input, output, session, final_physeq, show_tsne, analysis_ready, telemetry = NULL, count_physeq = function() NULL) {
+  # Depth warning for a distance, using read counts from before TSS. Rarefied
+  # samples have equal counts, so they never trigger it.
+  depth_note <- function(ps, method, group = NULL) {
+    counts <- count_physeq()
+    if (is.null(counts)) return(NULL)
+    sums <- sample_sums(ps)
+    normalized <- max(sums) / min(sums) < 1.01
+    if (normalized && !method %in% depth_sensitive_distances) return(NULL)
+    depth_warning(sample_sums(counts)[sample_names(ps)], group)
+  }
+  note_box <- function(txt) if (!is.null(txt)) div(class = "ui message warning", txt)
+  permanova_note <- reactiveVal(NULL)
+  output$permanova_depth_note <- renderUI(note_box(permanova_note()))
+  output$ordination_depth_note <- renderUI({
+    req(analysis_ready(), final_physeq(), input$beta_dist)
+    note_box(depth_note(final_physeq(), input$beta_dist))
+  })
+
   # Color selector
   output$beta_color_selector <- renderUI({
     req(final_physeq())
@@ -65,16 +83,15 @@ beta_diversity_server <- function(input, output, session, final_physeq, show_tsn
       set.seed(as.integer(input$ord_seed))
     }
 
-    dist_mat <- distance(final_physeq(), method = input$beta_dist)
+    # Same distance as PERMANOVA, so the plot and the test describe the same thing
+    dist_mat <- beta_distance(final_physeq(), input$beta_dist)
     ord_obj <- ordinate(final_physeq(), method = input$beta_ord, distance = dist_mat)
     list(dist = dist_mat, ord = ord_obj)
   })
 
   # Beta diversity ordination plot
-  output$betaPlot <- renderPlot({
-    if (!analysis_ready() || is.null(final_physeq())) {
-      return(NULL)
-    }
+  beta_plot_obj <- reactive({
+    req(analysis_ready(), final_physeq())
     req(input$beta_dist, input$beta_ord, input$beta_shape_size, input$beta_label_size)
 
     ord_res <- ordination_result()
@@ -134,6 +151,7 @@ beta_diversity_server <- function(input, output, session, final_physeq, show_tsn
 
     p
   })
+  output$betaPlot <- renderPlot(beta_plot_obj())
 
   # Ordination info text (uses cached ordination result)
   output$ordination_info <- renderText({
@@ -216,6 +234,11 @@ beta_diversity_server <- function(input, output, session, final_physeq, show_tsn
 
   permanova_result <- reactiveVal()
   permdisp_text <- reactiveVal("")
+  observeEvent(final_physeq(), ignoreNULL = FALSE, {
+    permanova_result(NULL)
+    permdisp_text("")
+    permanova_note(NULL)
+  })
 
   # Run PERMANOVA (vegan::adonis2 with explicit alignment)
   observeEvent(input$run_permanova, {
@@ -289,6 +312,8 @@ beta_diversity_server <- function(input, output, session, final_physeq, show_tsn
           } else {
             permdisp_text("")
           }
+
+          permanova_note(depth_note(ps_sub, method, grp_vec))
 
           # Significance codes: adjusted p-values for pairs, raw p for the global test
           sig_code <- function(p) {
@@ -489,19 +514,7 @@ beta_diversity_server <- function(input, output, session, final_physeq, show_tsn
     content = function(file) {
       tryCatch(
         {
-          ord_res <- ordination_result()
-          color_val <- if (!is.null(input$beta_color) && input$beta_color != "None") input$beta_color else NULL
-          shape_val <- if (!is.null(input$beta_shape) && input$beta_shape != "None") input$beta_shape else NULL
-          p <- plot_ordination(final_physeq(), ord_res$ord, color = color_val, shape = shape_val) +
-            theme_minimal() +
-            geom_point(size = input$beta_shape_size, alpha = if (is.null(input$beta_alpha)) 0.9 else input$beta_alpha) +
-            theme(
-              axis.text = element_text(size = input$beta_label_size),
-              axis.title = element_text(size = input$beta_label_size),
-              legend.text = element_text(size = input$beta_label_size),
-              legend.title = element_text(size = input$beta_label_size)
-            )
-          ggplot2::ggsave(file, plot = p, width = 10, height = 8, device = "pdf")
+          save_plot_pdf(file, beta_plot_obj())
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

@@ -1,7 +1,7 @@
 # Rarefaction Module Server
 # Handles rarefaction curve plots
 
-rarefaction_server <- function(input, output, session, final_physeq, analysis_ready) {
+rarefaction_server <- function(input, output, session, final_physeq, analysis_ready, curve_physeq) {
   # Color selector
   output$rarefaction_color_selector <- renderUI({
     req(final_physeq())
@@ -33,24 +33,21 @@ rarefaction_server <- function(input, output, session, final_physeq, analysis_re
     }
   })
 
-  # Base rarefaction plot - only recalculates when data changes
+  # Base rarefaction plot - only recalculates when data changes. Always uses the
+  # counts from before normalization: curves of normalized data mean nothing.
   base_rarefaction_plot <- reactive({
-    req(final_physeq())
-    ps <- final_physeq()
-    otu_table(ps) <- otu_table(round(otu_table(ps)), taxa_are_rows = TRUE)
-
-    if (any(sample_sums(ps) == 0)) {
-      showNotification("Some samples have 0 counts. Rarefaction plot may not work.", type = "error")
-      return(NULL)
-    }
+    req(curve_physeq())
+    ps <- curve_physeq()
+    validate(need(is_count_data(as(otu_table(ps), "matrix")),
+      "Rarefaction curves need raw read counts, but the uploaded data are already normalized."))
 
     # Generate base rarefaction curve (expensive operation)
-    p <- ggrare(ps, step = 100, label = "Sample", se = FALSE) + theme_minimal()
+    p <- ggrare(ps, step = max(100, round(max(sample_sums(ps)) / 200)), label = "Sample", se = FALSE) + theme_minimal()
     return(p)
   })
 
   # Rarefaction plot with aesthetic modifications
-  output$rarefactionPlot <- renderPlot({
+  rarefaction_plot_obj <- reactive({
     req(base_rarefaction_plot(), input$rare_color)
 
     # Get the cached base plot
@@ -100,6 +97,7 @@ rarefaction_server <- function(input, output, session, final_physeq, analysis_re
         legend.position = "none"
       )
   })
+  output$rarefactionPlot <- renderPlot(rarefaction_plot_obj())
 
   # Ensure UI elements render even when tab is hidden
   outputOptions(output, "rarefaction_color_selector", suspendWhenHidden = FALSE)
@@ -115,19 +113,7 @@ rarefaction_server <- function(input, output, session, final_physeq, analysis_re
     content = function(file) {
       tryCatch(
         {
-          req(base_rarefaction_plot(), input$rare_color)
-          p <- base_rarefaction_plot()
-          p <- p + aes(color = !!sym(input$rare_color))
-          if (!is.null(input$rare_facet) && input$rare_facet != "None") {
-            p <- p + facet_wrap(as.formula(paste("~", input$rare_facet)), scales = "free")
-          }
-          p <- p + theme(
-            axis.text = element_text(size = input$rarefaction_beta_label_size),
-            axis.title = element_text(size = input$rarefaction_beta_label_size),
-            strip.text = element_text(size = input$rarefaction_beta_label_size),
-            legend.position = "none"
-          )
-          ggplot2::ggsave(file, plot = p, width = 10, height = 8, device = "pdf")
+          save_plot_pdf(file, rarefaction_plot_obj())
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

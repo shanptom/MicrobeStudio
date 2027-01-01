@@ -287,22 +287,13 @@ ui <- semanticPage(
           Shiny.setInputValue('data_consent', false, {priority: 'event'});
         });
 
-        // Reset file inputs handler (used by Delete My Data)
-        Shiny.addCustomMessageHandler('resetFileInputs', function(msg) {
-          // Clear all custom file input displays
-          var ids = ['asv', 'tax', 'meta', 'phylo', 'biom'];
-          ids.forEach(function(id) {
-            var fileInput = document.getElementById(id);
-            if (fileInput) fileInput.value = '';
-            var display = document.getElementById(id + '-display');
-            if (display) {
-              display.value = '';
-              $(display).parent().removeClass('file-selected');
-            }
-            var info = document.getElementById(id + '-info');
-            if (info) info.innerHTML = '';
-          });
+        Shiny.addCustomMessageHandler('reloadAfterDelete', function(msg) {
+          window.location.replace(window.location.pathname + '?data_deleted=1');
         });
+        // So that a later refresh does not repeat the message
+        if (window.location.search === '?data_deleted=1') {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
 
         // Tooltip initialization
         $('[data-tooltip]').popup();
@@ -329,7 +320,7 @@ ui <- semanticPage(
     a(class = "item disabled", `data-tab` = "permanova", "PERMANOVA"),
     a(class = "item disabled", `data-tab` = "metadata", "Metadata"),
     a(class = "item disabled", `data-tab` = "regression", "Regression"),
-    a(class = "item disabled", `data-tab` = "indicator", "Indicator Species")
+    a(class = "item disabled", `data-tab` = "indicator", "Indicator Taxa")
   ),
 
   # Main content area (below fixed menu)
@@ -436,7 +427,7 @@ ui <- semanticPage(
             div(
               class = "capability-body",
               h4("Environmental Correlations"),
-              p("RDA, Mantel tests, regression analysis, and SHAP-based indicator species identification linking taxa to metadata")
+              p("RDA, Mantel tests, regression analysis, and indicator taxa linking community members to metadata")
             )
           )
         )
@@ -594,8 +585,8 @@ ui <- semanticPage(
             div(class = "module-card-icon", tags$i(class = "fas fa-star")),
             div(
               class = "module-card-body",
-              h4("Indicator Species"),
-              p("SHAP-based biomarker identification")
+              h4("Indicator Taxa"),
+              p("IndVal test, plus an exploratory machine-learning view")
             ),
             div(class = "module-card-arrow", tags$i(class = "fas fa-lock"))
           )
@@ -849,13 +840,17 @@ ui <- semanticPage(
                 class = "active content",
                 div(
                   class = "ui form",
-                  div(
-                    class = "field",
-                    checkboxInput("doRarefy", "Apply rarefaction", value = FALSE)
+                  selectInput("normalization", NULL,
+                    choices = c(
+                      "Relative abundance, TSS (recommended)" = "tss",
+                      "Rarefy to the smallest sample" = "rarefy",
+                      "None (raw counts)" = "none"
+                    ),
+                    selected = "tss"
                   ),
-                  div(
-                    class = "field",
-                    checkboxInput("doTSS", "Normalize by TSS", value = FALSE)
+                  tags$small(
+                    class = "text-muted",
+                    "Used for distances, clustering and metadata analyses. Richness uses read counts, and rarefaction curves always use the counts from before normalization."
                   )
                 )
               ),
@@ -1070,7 +1065,7 @@ ui <- semanticPage(
                 selectInput("dend_method", NULL,
                   choices = c(
                     "euclidean", "manhattan", "canberra", "clark", "bray",
-                    "kulczynski", "jaccard", "gower", "altGower", "morisita",
+                    "kulczynski", "jaccard (abundance-weighted)" = "jaccard", "gower", "altGower", "morisita",
                     "horn", "mountford", "raup", "binomial", "chao", "cao", "mahalanobis"
                   ),
                   selected = "bray"
@@ -1128,7 +1123,7 @@ ui <- semanticPage(
                   class = "ui form",
                   div(
                     class = "field",
-                    label("Distance Method", `data-tooltip` = "Bray-Curtis: abundance-based. Jaccard: presence/absence. UniFrac: phylogenetic (requires tree).", `data-position` = "right center"),
+                    label("Distance Method", `data-tooltip` = "Bray-Curtis: abundance-based. Jaccard: presence/absence. UniFrac: phylogenetic (requires tree). Jaccard, unweighted UniFrac, Canberra and binomial need rarefied data when depth varies.", `data-position` = "right center"),
                     selectInput("beta_dist", NULL,
                       choices = c(
                         "bray", "unifrac", "wunifrac", "jaccard", "dpcoa", "jsd",
@@ -1255,6 +1250,7 @@ ui <- semanticPage(
             ),
             conditionalPanel(
               condition = "!output.show_tsne_flag",
+              uiOutput("ordination_depth_note"),
               withSpinner(plotOutput("betaPlot", width = "100%", height = "770px"))
             ),
             conditionalPanel(
@@ -1284,7 +1280,7 @@ ui <- semanticPage(
               class = "ui form",
               div(
                 class = "field",
-                label("Distance Method", `data-tooltip` = "Bray-Curtis: abundance-based. Jaccard: presence/absence. UniFrac: phylogenetic (requires tree).", `data-position` = "right center"),
+                label("Distance Method", `data-tooltip` = "Bray-Curtis: abundance-based. Jaccard: presence/absence. UniFrac: phylogenetic (requires tree). Jaccard, unweighted UniFrac, Canberra and binomial need rarefied data when depth varies.", `data-position` = "right center"),
                 selectInput("permanova_dist", NULL,
                   choices = c(
                     "bray", "unifrac", "wunifrac", "jaccard", "dpcoa", "jsd",
@@ -1342,6 +1338,7 @@ ui <- semanticPage(
               strong("PERMDISP: "),
               textOutput("permdisp_info", inline = TRUE)
             ),
+            uiOutput("permanova_depth_note"),
             DT::dataTableOutput("permanova_table"),
             div(style = "margin-top: 8px;"),
             downloadButton("download_permanova", "Download CSV", class = "ui button")
@@ -1443,7 +1440,7 @@ ui <- semanticPage(
   ),
 
   # ============================================================
-  # INDICATOR SPECIES TAB
+  # INDICATOR TAXA TAB
   # ============================================================
   div(
     id = "indicator", class = "ui container main-container hidden-tab",
@@ -1453,9 +1450,13 @@ ui <- semanticPage(
         class = "four wide column",
         div(
           class = "ui segment sidebar-segment",
-          h3("SHAP Analysis Setup"),
+          h3("Indicator Taxa Setup"),
           div(
             class = "ui form",
+            selectInput("indicator_method", "Method:",
+              choices = c("IndVal (permutation test)" = "indval", "XGBoost + SHAP (exploratory)" = "shap"),
+              selected = "indval"
+            ),
             uiOutput("indicator_variable_selector"),
             uiOutput("indicator_group1_selector"),
             uiOutput("indicator_group2_selector"),
@@ -1477,6 +1478,7 @@ ui <- semanticPage(
         class = "twelve wide column",
         div(
           class = "ui segment plot-container",
+          uiOutput("indicator_note"),
           withSpinner(plotOutput("indicator_plot", width = "100%", height = "770px")),
           div(
             style = "margin-top: 8px;",

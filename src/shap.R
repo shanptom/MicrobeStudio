@@ -1,8 +1,51 @@
 library(xgboost)
 library(SHAPforxgboost)
 library(Matrix)
+library(ggplot2)
 library(tidyr)
 library(dplyr)
+
+# Genus level when available, otherwise the most detailed rank in the data
+glom_for_indicators <- function(ps) {
+  ranks <- rank_names(ps)
+  rank <- if ("Genus" %in% ranks) "Genus" else tail(ranks, 1)
+  out <- tax_glom(ps, taxrank = rank, NArm = FALSE)
+  attr(out, "rank") <- rank
+  out
+}
+
+# IndVal test between two groups, with a plot of the top taxa
+run_indval_analysis <- function(ps, variable, group1, group2, top_n = 10, font_size = 10, seed = 123) {
+  g <- as.character(sample_data(ps)[[variable]])
+  ps <- prune_samples(!is.na(g) & g %in% c(group1, group2), ps)
+  ps <- glom_for_indicators(ps)
+  rank <- attr(ps, "rank")
+  m <- as(otu_table(ps), "matrix")
+  if (!taxa_are_rows(ps)) m <- t(m)
+  # Abundances must be comparable between samples whatever normalization was chosen
+  # Taxa seen in fewer than 3 samples cannot be indicators; testing them only
+  # makes the correction harsher. This rule does not look at the groups.
+  keep <- rowSums(m > 0) >= 3
+  if (!any(keep)) stop("No taxon occurs in at least 3 of the selected samples.")
+  grp <- as.character(sample_data(ps)[[variable]])
+  res <- indval(tss_counts(m)[keep, , drop = FALSE], grp, seed = seed)
+  name <- as(tax_table(ps), "matrix")[res$ID, rank]
+  res <- cbind(Taxon = ifelse(is.na(name) | name == "", res$ID, name), res)
+
+  top <- head(res, top_n)
+  top$label <- factor(make.unique(top$Taxon), levels = rev(make.unique(top$Taxon)))
+  top$Evidence <- factor(ifelse(top$p.adjusted <= 0.05, "Adjusted p <= 0.05", "Not significant"),
+    levels = c("Adjusted p <= 0.05", "Not significant"))
+  p <- ggplot(top, aes(x = IndVal, y = label, colour = Group)) +
+    geom_segment(aes(x = 0, xend = IndVal, yend = label), linewidth = 0.8) +
+    geom_point(aes(shape = Evidence), size = 4) +
+    scale_shape_manual(values = c("Adjusted p <= 0.05" = 19, "Not significant" = 1), drop = FALSE) +
+    scale_x_continuous(limits = c(0, 1)) +
+    labs(x = "Indicator value (1 = found in every sample of its group and nowhere else)", y = NULL, colour = "Indicates") +
+    theme_minimal() + theme(text = element_text(size = font_size + 2))
+  list(plot = p, table = res, n = nsamples(ps), significant = sum(res$p.adjusted <= 0.05),
+    powered = indval_has_power(sum(grp == group1), sum(grp == group2), nrow(res)))
+}
 
 run_shap_analysis <- function(phyloseq_obj, variable, group1, group2 = NULL, top_n = 10, font_size = 10, seed = 123) {
   # Fixed seed: xgboost subsampling is stochastic, so results must be reproducible
@@ -13,8 +56,10 @@ run_shap_analysis <- function(phyloseq_obj, variable, group1, group2 = NULL, top
     stop("Selected variable not found in phyloseq metadata.")
   }
   
-  # Glom to Genus level
-  ps_filtered <- tax_glom(phyloseq_obj, taxrank = "Genus", NArm = FALSE)
+  ps_filtered <- glom_for_indicators(phyloseq_obj)
+  rank <- attr(ps_filtered, "rank")
+  # Relative abundance, so the model cannot learn sequencing depth
+  ps_filtered <- transform_sample_counts(ps_filtered, function(x) x / sum(x))
   
   # Transpose OTU table
   asv_counts <- as.data.frame(t(otu_table(ps_filtered)))
@@ -47,21 +92,17 @@ run_shap_analysis <- function(phyloseq_obj, variable, group1, group2 = NULL, top
   }
   
   # Convert to matrix for xgboost
-  X_mat <- as(as.matrix(X), "dgCMatrix")
+  # Dense on purpose: in a sparse matrix XGBoost treats zeros as missing, which
+  # would not match the dense matrix the SHAP values are computed from
+  X_mat <- as.matrix(X)
   dtrain <- xgb.DMatrix(data = X_mat, label = y)
   
-  # Set up parameters
-  params <- list(
-    booster = "gbtree",
-    objective = "binary:logistic",
-    eval_metric = "logloss",
-    eta = 0.1,
-    max_depth = 6,
-    subsample = 0.8,
-    colsample_bytree = 0.8,
-    scale_pos_weight = length(y[y == 0]) / length(y[y == 1])
-  )
-  
+  params <- classifier_params(y)
+
+  # How well does this kind of model predict samples it has not seen?
+  cv <- cv_classifier(as.matrix(X), y, seed = seed)
+  set.seed(seed)
+
   # Train model
   xgb_model <- xgb.train(
     params = params,
@@ -91,9 +132,9 @@ run_shap_analysis <- function(phyloseq_obj, variable, group1, group2 = NULL, top
   
   # Create the new labels (Genus or ASV ID if Genus is NA)
   plot_taxa_info$DisplayLabel <- ifelse(
-    is.na(plot_taxa_info$Genus) | plot_taxa_info$Genus == "",
+    is.na(plot_taxa_info[[rank]]) | plot_taxa_info[[rank]] == "",
     plot_taxa_info$ASV_ID,
-    plot_taxa_info$Genus
+    plot_taxa_info[[rank]]
   )
   
   # Create a named vector for the labels argument
@@ -101,7 +142,8 @@ run_shap_analysis <- function(phyloseq_obj, variable, group1, group2 = NULL, top
   
   # Apply the new labels and font size to the plot
   shap_plot <- shap_plot +
-    scale_y_discrete(labels = new_labels) +
+    # The axes are flipped, so taxa are on x. Keep the strongest taxon at the top.
+    scale_x_discrete(limits = rev(levels(shap_plot$data$variable)), labels = new_labels) +
     theme(text = element_text(size = font_size))
   
   # Get top taxa data for the table and add Genus name
@@ -114,5 +156,5 @@ run_shap_analysis <- function(phyloseq_obj, variable, group1, group2 = NULL, top
     rename(Taxon = DisplayLabel)
   
   # Return both the plot and the data table
-  return(list(plot = shap_plot, table = top_taxa_data))
+  return(list(plot = shap_plot, table = top_taxa_data, cv = cv, n = length(y)))
 }

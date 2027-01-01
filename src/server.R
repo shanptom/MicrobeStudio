@@ -70,6 +70,25 @@ server <- function(input, output, session) {
     }
   })
 
+  # Drop every result of the previous dataset. Modules clear their own results
+  # when final_physeq changes.
+  reset_analysis <- function() {
+    final_physeq(NULL)
+    count_physeq(NULL)
+    curve_physeq(NULL)
+    for (v in names(ordering_rules)) ordering_rules[[v]] <- NULL
+    show_tsne(FALSE)
+    analysis_ready(FALSE)
+    for (tab in analysis_tabs) session$sendCustomMessage("disableTab", tab)
+  }
+
+  # Shown after "Delete My Data" reloads the page
+  observeEvent(session$clientData$url_search, once = TRUE, {
+    if (identical(session$clientData$url_search, "?data_deleted=1")) {
+      showNotification("All your data has been deleted from the server.", type = "message", duration = 8)
+    }
+  })
+
   # Track uploaded file paths for cleanup
   uploaded_file_paths <- reactiveVal(character(0))
 
@@ -77,6 +96,7 @@ server <- function(input, output, session) {
   raw_physeq <- reactiveVal() # Raw uploaded data (not processed)
   final_physeq <- reactiveVal() # Filtered/normalized data (ready for analysis)
   count_physeq <- reactiveVal() # Integer counts behind final_physeq (rarefied, or filtered raw) for count-based methods
+  curve_physeq <- reactiveVal() # Filtered counts before any normalization, for rarefaction curves
   ordering_rules <- reactiveValues()
   reactiveValues_envfit <- reactiveValues(transenv = NULL)
   selected_analysis <- reactiveVal(NULL)
@@ -126,47 +146,12 @@ server <- function(input, output, session) {
   # DELETE MY DATA
   # ============================================================
   observeEvent(input$delete_my_data, {
-    # 1. Delete uploaded temp files from disk
-    paths <- uploaded_file_paths()
-    deleted_count <- 0L
-    for (p in paths) {
-      if (file.exists(p)) {
-        unlink(p)
-        deleted_count <- deleted_count + 1L
-      }
-      # Also remove the parent directory if it's now empty
-      parent_dir <- dirname(p)
-      if (dir.exists(parent_dir) && length(list.files(parent_dir)) == 0) {
-        unlink(parent_dir, recursive = TRUE)
-      }
-    }
-    uploaded_file_paths(character(0))
-
-    # 2. Clear in-memory data
+    # Ending the session is the only way to drop everything: results are also held
+    # inside cached plots and tables. The reload does that, and the session-end
+    # handler below deletes the uploaded files.
     raw_physeq(NULL)
-    final_physeq(NULL)
-    reactiveValues_envfit$transenv <- NULL
-    selected_analysis(NULL)
-    show_tsne(FALSE)
-    analysis_ready(FALSE)
-
-    # 3. Disable all analysis tabs
-    for (tab in analysis_tabs) {
-      session$sendCustomMessage("disableTab", tab)
-    }
-
-    # 4. Reset file input displays in the browser
-    session$sendCustomMessage("resetFileInputs", list())
-
-    # 5. Navigate to upload tab
-    session$sendCustomMessage("showTab", "upload")
-
-    # 6. Notify user
-    showNotification(
-      sprintf("All your data has been deleted from the server (%d file%s removed).",
-              deleted_count, if (deleted_count == 1) "" else "s"),
-      type = "message", duration = 6
-    )
+    reset_analysis()
+    session$sendCustomMessage("reloadAfterDelete", list())
   })
 
   # ============================================================
@@ -187,13 +172,13 @@ server <- function(input, output, session) {
   })
 
   # Call module servers (pass telemetry for consistent logging)
-  data_upload_server(input, output, session, raw_physeq, ordering_rules, analysis_tabs, analysis_ready, telemetry)
-  filter_server(input, output, session, raw_physeq, final_physeq, ordering_rules, analysis_ready, telemetry, count_physeq)
-  rarefaction_server(input, output, session, final_physeq, analysis_ready)
+  data_upload_server(input, output, session, raw_physeq, ordering_rules, analysis_tabs, analysis_ready, telemetry, reset_analysis)
+  filter_server(input, output, session, raw_physeq, final_physeq, ordering_rules, analysis_ready, telemetry, count_physeq, curve_physeq)
+  rarefaction_server(input, output, session, final_physeq, analysis_ready, curve_physeq)
   abundance_server(input, output, session, final_physeq, ordering_rules, analysis_ready)
   alpha_diversity_server(input, output, session, final_physeq, analysis_ready, count_physeq)
-  beta_diversity_server(input, output, session, final_physeq, show_tsne, analysis_ready, telemetry)
-  dendrogram_server(input, output, session, final_physeq, analysis_ready)
+  beta_diversity_server(input, output, session, final_physeq, show_tsne, analysis_ready, telemetry, count_physeq)
+  dendrogram_server(input, output, session, final_physeq, analysis_ready, count_physeq)
   metadata_server(input, output, session, final_physeq, reactiveValues_envfit, selected_analysis, analysis_ready, telemetry)
   regression_server(input, output, session, final_physeq, analysis_ready)
   indicator_server(input, output, session, final_physeq, analysis_ready)

@@ -1,5 +1,5 @@
-# Indicator Species Module Server
-# Handles SHAP-based indicator species analysis
+# Indicator Taxa Module Server
+# IndVal permutation test, plus an exploratory XGBoost + SHAP view
 
 indicator_server <- function(input, output, session, final_physeq, analysis_ready) {
   # Source SHAP analysis functions
@@ -27,60 +27,56 @@ indicator_server <- function(input, output, session, final_physeq, analysis_read
     selectInput("indicator_group2", "Select Group 2 (will be coded as 0):", choices = choices, selected = choices[2])
   })
 
-  # Run indicator analysis
-  indicator_results <- eventReactive(input$run_indicator_analysis, {
+  # Results belong to one dataset; clear them when it changes
+  indicator_results <- reactiveVal(NULL)
+  observeEvent(final_physeq(), ignoreNULL = FALSE, indicator_results(NULL))
+
+  observeEvent(input$run_indicator_analysis, {
     req(final_physeq(), input$indicator_var, input$indicator_group1, input$indicator_group2)
+    g1 <- input$indicator_group1
+    g2 <- input$indicator_group2
+    indicator_results(NULL)
+    fail <- function(msg) showNotification(msg, type = "error", duration = 12)
+    if (g1 == g2) return(fail("Group 1 and Group 2 must be different."))
 
-    # Validate that groups are different
-    validate(need(
-      input$indicator_group1 != input$indicator_group2,
-      "Group 1 and Group 2 must be different. Please select two distinct groups for comparison."
-    ))
+    shap <- identical(input$indicator_method, "shap")
+    values <- as.character(sample_data(final_physeq())[[input$indicator_var]])
+    n <- c(sum(values == g1, na.rm = TRUE), sum(values == g2, na.rm = TRUE))
+    need <- if (shap) 5 else 3
+    if (any(n < need)) {
+      return(fail(sprintf("This method needs at least %d samples per group; '%s' has %d and '%s' has %d.", need, g1, n[1], g2, n[2])))
+    }
 
-    ps <- final_physeq()
-
-    # Validate minimum sample sizes
-    meta <- as.data.frame(sample_data(ps))
-    group_counts <- table(meta[[input$indicator_var]])
-    n_g1 <- sum(meta[[input$indicator_var]] == input$indicator_group1)
-    n_g2 <- sum(meta[[input$indicator_var]] == input$indicator_group2)
-    validate(need(
-      n_g1 >= 3 && n_g2 >= 3,
-      paste0(
-        "Each group needs at least 3 samples for SHAP analysis. ",
-        "Group 1 ('", input$indicator_group1, "') has ", n_g1, " samples, ",
-        "Group 2 ('", input$indicator_group2, "') has ", n_g2, " samples."
+    withProgress(message = "Finding indicator taxa...", value = 0.3, {
+      run <- if (shap) run_shap_analysis else run_indval_analysis
+      res <- tryCatch(
+        run(final_physeq(), input$indicator_var, g1, g2,
+          top_n = input$top_n_taxa, font_size = input$indicator_font_size),
+        error = function(e) fail(paste("Analysis failed:", conditionMessage(e)))
       )
-    ))
-
-    # Run the SHAP analysis with progress indicator
-    withProgress(message = "Running SHAP analysis...", value = 0, {
-      incProgress(0.1, detail = "Preparing data")
-
-      results <- tryCatch(
-        {
-          incProgress(0.3, detail = "Training XGBoost model")
-          run_shap_analysis(
-            phyloseq_obj = ps,
-            variable = input$indicator_var,
-            group1 = input$indicator_group1,
-            group2 = input$indicator_group2,
-            top_n = input$top_n_taxa,
-            font_size = input$indicator_font_size
-          )
-        },
-        error = function(e) {
-          msg <- e$message
-          if (grepl("binary", msg, ignore.case = TRUE)) {
-            stop("SHAP analysis requires exactly two groups. Filter your data to include only the two groups of interest.")
-          }
-          stop(paste("SHAP analysis failed:", msg))
-        }
-      )
-
-      incProgress(0.6, detail = "Complete")
-      results
+      if (is.list(res)) indicator_results(c(res, list(method = if (shap) "shap" else "indval")))
     })
+  })
+
+  output$indicator_note <- renderUI({
+    res <- indicator_results()
+    req(res)
+    if (res$method == "indval") {
+      txt <- sprintf("%d of %d taxa are significant indicators after Benjamini-Hochberg correction (9,999 permutations, seed 123, %d samples).",
+        res$significant, nrow(res$table), res$n)
+      if (res$significant == 0) txt <- paste(txt, "The taxa shown are the strongest candidates, not evidence of a difference.")
+      if (res$significant == 0 && !res$powered) txt <- paste(txt, "With this few samples, no single taxon could reach significance after correction, however strong its association.")
+      return(div(class = paste("ui message", if (res$significant) "info" else "warning"), txt))
+    }
+    acc <- res$cv$accuracy
+    weak <- acc < 0.7
+    div(
+      class = paste("ui message", if (weak) "warning" else "info"),
+      div(class = "header", sprintf("Exploratory: cross-validated accuracy %.0f%% (50%% is guessing)", 100 * acc)),
+      if (weak) "The model does not reliably tell these groups apart, so do not interpret the taxa below as indicators."
+      else "These taxa drive the model's predictions. That is not a significance test; confirm them with IndVal.",
+      sprintf(" (%d samples, %d-fold, %d repeats)", res$n, res$cv$folds, res$cv$repeats)
+    )
   })
 
   # Indicator plot
@@ -88,8 +84,6 @@ indicator_server <- function(input, output, session, final_physeq, analysis_read
     if (!analysis_ready() || is.null(final_physeq())) {
       return(NULL)
     }
-    req(input$top_n_taxa, input$indicator_font_size)
-
     results <- indicator_results()
     req(results$plot)
     results$plot
@@ -99,7 +93,9 @@ indicator_server <- function(input, output, session, final_physeq, analysis_read
   output$indicator_table <- DT::renderDataTable({
     results <- indicator_results()
     req(results$table)
-    results$table
+    df <- results$table
+    num <- names(df)[vapply(df, is.numeric, logical(1))]
+    DT::formatSignif(DT::datatable(df, rownames = FALSE), num, 3)
   })
 
   # Ensure UI elements render even when tab is hidden
@@ -118,7 +114,7 @@ indicator_server <- function(input, output, session, final_physeq, analysis_read
         {
           results <- indicator_results()
           req(results$plot)
-          ggplot2::ggsave(file, plot = results$plot, width = 10, height = 8, device = "pdf")
+          save_plot_pdf(file, results$plot)
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

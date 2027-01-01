@@ -12,6 +12,14 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     )
   })
 
+  # Results belong to one dataset; clear them when it changes
+  mantel_plot_obj <- reactiveVal(NULL)
+  observeEvent(final_physeq(), ignoreNULL = FALSE, {
+    reactiveValues_envfit$transenv <- NULL
+    selected_analysis(NULL)
+    mantel_plot_obj(NULL)
+  })
+
   # Create trans_env object
   observeEvent(input$create_transenv, {
     if (!is.null(telemetry)) {
@@ -22,7 +30,6 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     dataset <- phyloseq2meco(final_physeq())
     dataset$tidy_dataset()
     dataset$cal_abund()
-    dataset$cal_alphadiv()
     dataset$cal_betadiv()
 
     # Get the full metadata data frame
@@ -175,8 +182,8 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
 
 
   # RDA plot
-  output$rda_plot <- renderPlot({
-    req(selected_analysis())
+  rda_plot_obj <- reactive({
+    req(selected_analysis() == "rda", input$rda_color, input$rda_textsize)
     req(reactiveValues_envfit$transenv, analysis_ready())
 
     e1 <- reactiveValues_envfit$transenv
@@ -203,9 +210,13 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
       point_size = input$rda_textsize
     )
   })
+  output$rda_plot <- renderPlot({
+    p <- rda_plot_obj()
+    print(p)
+  })
 
   # Correlation plot
-  output$corr_plot <- renderPlot({
+  corr_plot_obj <- reactive({
     req(reactiveValues_envfit$transenv, analysis_ready())
 
     e1 <- reactiveValues_envfit$transenv
@@ -221,12 +232,15 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
       group_use = NULL
     )
 
-    corr_plot <- e1$plot_cor(
+    e1$plot_cor(
       xtext_angle = input$xtextangle,
       xtext_size = input$corr_text_size,
       ytext_size = input$corr_text_size
     )
-    print(corr_plot)
+  })
+  output$corr_plot <- renderPlot({
+    p <- corr_plot_obj()
+    print(p)
   })
 
   # Mantel test
@@ -256,7 +270,6 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
 
     # Pre-allocate results
     mantel_tables <- list()
-    mantel_objs <- list()
 
     for (g in group_vals) {
       d <- clone(dataset)
@@ -275,42 +288,43 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
       )
 
       mantel_tables[[g]] <- x
-      mantel_objs[[g]] <- t
     }
 
     combined_table <- do.call(rbind, mantel_tables)
 
-    # Mantel plot
-    output$mantel_plot <- renderPlot({
-      req(mantel_objs[[1]], analysis_ready())
+    # The heatmap shows correlations across all samples, not just the first group
+    env_all <- trans_env$new(dataset = dataset, env_cols = selected_indices)$data_env
 
-      # ggcor >= 1.0 API: qcorrplot(correlate(x)) replaces quickcor(x), and
-      # geom_couple() replaces anno_link(); the link table needs `spec` and `env` columns.
-      MantCorr.Sn <- qcorrplot(correlate(mantel_objs[[1]]$data_env, method = "pearson"),
-        type = "upper", diag = TRUE
+    # ggcor >= 1.0 API: qcorrplot(correlate(x)) replaces quickcor(x), and
+    # geom_couple() replaces anno_link(); the link table needs `spec` and `env` columns.
+    MantCorr.Sn <- qcorrplot(correlate(env_all, method = "pearson"),
+      type = "upper", diag = TRUE
+    ) +
+      geom_tile(color = "white") + scale_fill_distiller(palette = "RdBu", direction = 1, limits = c(-1, 1)) +
+      geom_couple(aes(colour = pd, size = rd), data = combined_table, curvature = 0.1) +
+      # Named values: an unnamed vector is matched by position to the levels that are
+      # present, which colours non-significant links as significant when a level is absent.
+      scale_size_manual(values = c("< 0.3" = 0.5, "0.3 - 0.6" = 1.5, ">= 0.6" = 3)) +
+      scale_colour_manual(values = c("< 0.01" = "#D95F02", "0.01 - 0.05" = "#1B9E77", ">= 0.05" = "#A2A2A288")) +
+      guides(
+        size = guide_legend(title = "Mantel's r", override.aes = list(colour = "grey35"), order = 2),
+        colour = guide_legend(title = "Mantel's p (adjusted)", override.aes = list(size = 3), order = 1),
+        fill = guide_colorbar(title = "Pearson's r", order = 3)
       ) +
-        geom_tile(color = "white") + scale_fill_distiller(palette = "RdBu", direction = 1, limits = c(-1, 1)) +
-        geom_couple(aes(colour = pd, size = rd), data = combined_table, curvature = 0.1) +
-        # Named values: an unnamed vector is matched by position to the levels that are
-        # present, which colours non-significant links as significant when a level is absent.
-        scale_size_manual(values = c("< 0.3" = 0.5, "0.3 - 0.6" = 1.5, ">= 0.6" = 3)) +
-        scale_colour_manual(values = c("< 0.01" = "#D95F02", "0.01 - 0.05" = "#1B9E77", ">= 0.05" = "#A2A2A288")) +
-        guides(
-          size = guide_legend(title = "Mantel's r", override.aes = list(colour = "grey35"), order = 2),
-          colour = guide_legend(title = "Mantel's p", override.aes = list(size = 3), order = 1),
-          fill = guide_colorbar(title = "Pearson's r", order = 3)
-        ) +
-        theme(
-          axis.text.x = element_text(size = 12, angle = 45, hjust = 1),
-          axis.text.y = element_text(size = 12),
-          legend.title = element_text(size = 12),
-          legend.text = element_text(size = 10)
-        )
+      theme(
+        axis.text.x = element_text(size = 12, angle = 45, hjust = 1),
+        axis.text.y = element_text(size = 12),
+        legend.title = element_text(size = 12),
+        legend.text = element_text(size = 10)
+      )
 
-      MantCorr.Sn
-    })
-    outputOptions(output, "mantel_plot", suspendWhenHidden = TRUE)
+    mantel_plot_obj(MantCorr.Sn)
   })
+  output$mantel_plot <- renderPlot({
+    req(mantel_plot_obj())
+    print(mantel_plot_obj())
+  })
+  outputOptions(output, "mantel_plot", suspendWhenHidden = TRUE)
 
   # Suspend plot rendering when hidden (only render when tab is active)
   outputOptions(output, "rda_plot", suspendWhenHidden = TRUE)
@@ -327,36 +341,11 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
         {
           mode <- selected_analysis()
           req(mode)
-          pdf(file, width = 10, height = 8)
-
-          if (mode == "rda") {
-            req(reactiveValues_envfit$transenv)
-            e1 <- reactiveValues_envfit$transenv
-            e1$cal_ordination(method = "RDA", feature_sel = FALSE)
-            e1$trans_ordination(
-              adjust_arrow_length = input$adjust_arrow_length,
-              max_perc_env = input$max_perc_env
-            )
-            label_input <- if (input$rda_label == "None") NULL else input$rda_label
-            shape_input <- if (input$rda_shape == "None") NULL else input$rda_shape
-            e1$plot_ordination(
-              plot_color = input$rda_color,
-              plot_shape = shape_input,
-              env_text_size = input$rda_textsize,
-              taxa_text_size = input$rda_textsize,
-              add_sample_label = label_input,
-              point_size = input$rda_textsize
-            )
-          } else {
-            # For corr and mantel, notify user to use the browser's print/save function
-            plot.new()
-            text(0.5, 0.5, paste("Please use your browser's\nright-click > Save Image\nfor", mode, "plots"), cex = 1.5)
-          }
-
-          dev.off()
+          save_plot_pdf(file, switch(mode,
+            rda = rda_plot_obj(), corr = corr_plot_obj(), mantel = req(mantel_plot_obj())
+          ))
         },
         error = function(e) {
-          try(dev.off(), silent = TRUE)
           showNotification(paste("Download failed:", e$message), type = "error")
         }
       )
