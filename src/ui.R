@@ -14,6 +14,12 @@ numericInput <- shiny::numericInput
 downloadButton <- shiny::downloadButton
 # Note: fileInput is now custom Semantic UI implementation
 
+# Browsers and Cloudflare keep styles and scripts for hours. The version in the
+# address changes with the file, so a deploy is picked up straight away.
+asset <- function(file) {
+  paste0(file, "?v=", substr(unname(tools::md5sum(file.path("www", file))), 1, 8))
+}
+
 ui <- semanticPage(
   title = "MicrobeStudio - Interactive Analysis for Microbial Community Data",
   suppress_bootstrap = TRUE,
@@ -24,9 +30,9 @@ ui <- semanticPage(
   # Custom head content
   tags$head(
     tags$link(rel = "icon", type = "image/png", href = "favicon.png"),
-    tags$link(rel = "stylesheet", href = "custom_semantic.css"),
-    tags$script(src = "dropdowns.js"),
-    tags$script(src = "busy-buttons.js"),
+    tags$link(rel = "stylesheet", href = asset("custom_semantic.css")),
+    tags$script(src = asset("dropdowns.js")),
+    tags$script(src = asset("busy-buttons.js")),
     tags$link(
       rel = "stylesheet",
       href = "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap"

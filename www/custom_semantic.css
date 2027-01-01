@@ -309,8 +309,9 @@ body {
   content: '';
   position: absolute;
   top: 0;
-  left: 0;
-  right: 0;
+  /* Stop where the rounded corners begin, so the bar never sticks out */
+  left: var(--radius-lg);
+  right: var(--radius-lg);
   height: 0.25rem;
   background: var(--primary-gradient);
   opacity: 0;
@@ -2831,6 +2832,8 @@ textarea {
 }
 /* Dropdown menus sit above the page and the fixed navigation bar */
 body > .selectize-dropdown { z-index: 2000; background: #fff; }
+/* Show more options at once; dropdowns.js shortens this when the window is small */
+body > .selectize-dropdown .selectize-dropdown-content { max-height: 26rem; }
 
 /* Plot colour picker, shared by all plot tabs */
 #palette-bar {
