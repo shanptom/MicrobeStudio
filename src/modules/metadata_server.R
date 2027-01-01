@@ -12,32 +12,59 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     )
   })
 
+  # Results belong to one dataset; clear them when it changes
+  mantel_plot_obj <- reactiveVal(NULL)
+  observeEvent(final_physeq(), ignoreNULL = FALSE, {
+    reactiveValues_envfit$transenv <- NULL
+    selected_analysis(NULL)
+    mantel_plot_obj(NULL)
+  })
+
   # Create trans_env object
   observeEvent(input$create_transenv, {
     if (!is.null(telemetry)) {
       log_tool_usage(telemetry, session, "metadata_create_transenv")
     }
-    req(final_physeq(), input$numeric_cols)
+    req(final_physeq())
+    if (length(input$numeric_cols) == 0) {
+      showNotification("Select at least one numeric metadata column first.", type = "warning")
+      return()
+    }
 
-    dataset <- phyloseq2meco(final_physeq())
-    dataset$tidy_dataset()
-    dataset$cal_abund()
-    dataset$cal_alphadiv()
-    dataset$cal_betadiv()
-
-    # Get the full metadata data frame
-    meta_df <- as.data.frame(sample_data(final_physeq()))
-
-    # Find the numeric indices of the selected column names
-    selected_indices <- which(names(meta_df) %in% input$numeric_cols)
-
-    # Create the trans_env object using the indices
-    env_obj <- trans_env$new(dataset = dataset, env_cols = selected_indices)
-    reactiveValues_envfit$transenv <- env_obj
-
-    output$transenv_display <- renderPrint({
-      env_obj
+    withProgress(message = "Creating trans_env object", value = 0.1, {
+      tryCatch({
+        incProgress(0.1, detail = "Preparing abundance data")
+        dataset <- phyloseq2meco(final_physeq())
+        dataset$tidy_dataset()
+        dataset$cal_abund()
+        incProgress(0.3, detail = "Calculating distances")
+        dataset$cal_betadiv()
+        incProgress(0.3, detail = "Adding metadata")
+        selected_indices <- which(sample_variables(final_physeq()) %in% input$numeric_cols)
+        reactiveValues_envfit$transenv <- trans_env$new(dataset = dataset, env_cols = selected_indices)
+      }, error = function(e) {
+        showNotification(paste("Could not create the trans_env object:", conditionMessage(e)), type = "error", duration = 12)
+      })
     })
+  })
+
+  output$transenv_display <- renderPrint({
+    req(reactiveValues_envfit$transenv)
+  })
+
+  # Mantel by taxa: the two most abundant are preselected
+  mantel_default_rank <- function() {
+    ranks <- rank_names(final_physeq())
+    if ("Phylum" %in% ranks) "Phylum" else ranks[1]
+  }
+  output$mantel_taxa_selector <- renderUI({
+    req(final_physeq(), input$mantel_rank)
+    req(input$mantel_rank %in% rank_names(final_physeq()))
+    taxa <- taxa_by_abundance(final_physeq(), input$mantel_rank)
+    selectizeInput("mantel_taxa", "Taxa (most abundant first, up to 6):",
+      choices = taxa, selected = utils::head(taxa, 2), multiple = TRUE,
+      options = list(maxItems = 6, plugins = list("remove_button"))
+    )
   })
 
   # Visualization sidebar
@@ -135,7 +162,22 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
             class = "ui form",
             div(
               class = "field",
-              selectInput("mantel_group", "Group By:", choices = factor_vars, selected = factor_vars[1] %||% "None")
+              selectInput("mantel_by", "Compare:", choices = c("Sample groups" = "samples", "Taxa" = "taxa"), selected = "samples")
+            ),
+            conditionalPanel(
+              condition = "input.mantel_by == 'samples'",
+              div(
+                class = "field",
+                selectInput("mantel_group", "Group By:", choices = factor_vars, selected = factor_vars[1] %||% "None")
+              )
+            ),
+            conditionalPanel(
+              condition = "input.mantel_by == 'taxa'",
+              div(
+                class = "field",
+                selectInput("mantel_rank", "Taxonomic Rank:", choices = rank_names(final_physeq()), selected = mantel_default_rank())
+              ),
+              div(class = "field", uiOutput("mantel_taxa_selector"))
             ),
             actionButton("run_mantel_analysis", "Run Mantel Test", class = "ui primary button fluid")
           )
@@ -175,8 +217,8 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
 
 
   # RDA plot
-  output$rda_plot <- renderPlot({
-    req(selected_analysis())
+  rda_plot_obj <- reactive({
+    req(selected_analysis() == "rda", input$rda_color, input$rda_textsize)
     req(reactiveValues_envfit$transenv, analysis_ready())
 
     e1 <- reactiveValues_envfit$transenv
@@ -203,9 +245,13 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
       point_size = input$rda_textsize
     )
   })
+  output$rda_plot <- renderPlot({
+    p <- apply_palette(rda_plot_obj(), input$palette)
+    print(p)
+  })
 
   # Correlation plot
-  output$corr_plot <- renderPlot({
+  corr_plot_obj <- reactive({
     req(reactiveValues_envfit$transenv, analysis_ready())
 
     e1 <- reactiveValues_envfit$transenv
@@ -221,12 +267,15 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
       group_use = NULL
     )
 
-    corr_plot <- e1$plot_cor(
+    e1$plot_cor(
       xtext_angle = input$xtextangle,
       xtext_size = input$corr_text_size,
       ytext_size = input$corr_text_size
     )
-    print(corr_plot)
+  })
+  output$corr_plot <- renderPlot({
+    p <- apply_palette(corr_plot_obj(), input$palette)
+    print(p)
   })
 
   # Mantel test
@@ -239,78 +288,76 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     dataset <- phyloseq2meco(final_physeq())
     dataset$tidy_dataset()
 
-    # Get group variable
-    group_col <- input$mantel_group
-    group_vals <- unique(sample_data(final_physeq())[[group_col]])
+    by_taxa <- identical(input$mantel_by, "taxa")
+    if (by_taxa) {
+      group_vals <- input$mantel_taxa
+      taxon <- sub("^[a-zA-Z]__", "", dataset$tax_table[[input$mantel_rank]])
+    } else {
+      group_col <- input$mantel_group
+      group_vals <- as.character(unique(stats::na.omit(sample_data(final_physeq())[[group_col]])))
+    }
+    selected_indices <- which(sample_variables(final_physeq()) %in% input$numeric_cols)
 
-    # Get the full metadata data frame
-    meta_df <- as.data.frame(sample_data(final_physeq()))
-
-    # Find the numeric indices of the selected column names
-    selected_indices <- which(names(meta_df) %in% input$numeric_cols)
-
-    if (length(group_vals) < 2) {
-      showNotification("You need at least two groups to compare.", type = "error")
+    if (length(selected_indices) < 2) {
+      showNotification("Select at least two numeric columns for the Mantel plot.", type = "error")
+      return(NULL)
+    }
+    if (length(group_vals) < (if (by_taxa) 1 else 2)) {
+      showNotification(if (by_taxa) "Select at least one taxon." else "You need at least two groups to compare.", type = "error")
       return(NULL)
     }
 
-    # Pre-allocate results
-    mantel_tables <- list()
-    mantel_objs <- list()
+    # A failed test must show a message, not end the user's session
+    withProgress(message = "Running Mantel tests", value = 0, tryCatch({
+      mantel_tables <- list()
+      too_few <- character(0)
 
-    for (g in group_vals) {
-      d <- clone(dataset)
-      d$sample_table <- d$sample_table[d$sample_table[[group_col]] == g, ]
-      d$tidy_dataset()
-      d$cal_betadiv()
+      for (g in group_vals) {
+        incProgress(0.9 / length(group_vals), detail = g)
+        d <- clone(dataset)
+        if (by_taxa) {
+          # All samples, only this taxon: does its composition follow the variables?
+          d$tax_table <- d$tax_table[taxon == g, , drop = FALSE]
+        } else {
+          d$sample_table <- d$sample_table[which(d$sample_table[[group_col]] == g), , drop = FALSE]
+        }
+        d$tidy_dataset() # also drops samples where the taxon is absent
+        if (nrow(d$sample_table) < 3) {
+          too_few <- c(too_few, g)
+          next
+        }
+        d$cal_betadiv()
 
-      t <- trans_env$new(dataset = d, env_cols = selected_indices)
-      t$cal_mantel(use_measure = "bray", partial_mantel = TRUE)
+        t <- trans_env$new(dataset = d, env_cols = selected_indices)
+        t$cal_mantel(use_measure = "bray", partial_mantel = TRUE)
 
-      x <- data.frame(spec = g, t$res_mantel)[, c(1, 3, 6, 8)]
-      colnames(x) <- c("spec", "env", "r", "p.value")
-      x <- x %>% mutate(
-        rd = cut(r, breaks = c(-Inf, 0.3, 0.6, Inf), labels = c("< 0.3", "0.3 - 0.6", ">= 0.6")),
-        pd = cut(p.value, breaks = c(-Inf, 0.01, 0.05, Inf), labels = c("< 0.01", "0.01 - 0.05", ">= 0.05"))
-      )
+        res <- data.frame(t$res_mantel) # makes column names syntactic
+        x <- data.frame(spec = g, env = res$Variables, r = res$Correlation.coefficient, p.value = res$p.adjusted)
 
-      mantel_tables[[g]] <- x
-      mantel_objs[[g]] <- t
-    }
+        mantel_tables[[g]] <- x
+      }
 
-    combined_table <- do.call(rbind, mantel_tables)
+      if (length(too_few)) {
+        showNotification(paste("Left out, fewer than 3 samples:", paste(too_few, collapse = ", ")), type = "warning", duration = 12)
+      }
+      if (!length(mantel_tables)) stop("no group has at least 3 samples.")
+      combined_table <- do.call(rbind, mantel_tables)
 
-    # Mantel plot
-    output$mantel_plot <- renderPlot({
-      req(mantel_objs[[1]], analysis_ready())
+      # The heatmap shows correlations across all samples, not just the first group
+      env_all <- trans_env$new(dataset = dataset, env_cols = selected_indices)$data_env
 
-      # ggcor >= 1.0 API: qcorrplot(correlate(x)) replaces quickcor(x), and
-      # geom_couple() replaces anno_link(); the link table needs `spec` and `env` columns.
-      MantCorr.Sn <- qcorrplot(correlate(mantel_objs[[1]]$data_env, method = "pearson"),
-        type = "upper", diag = TRUE
-      ) +
-        geom_tile(color = "white") + scale_fill_distiller(palette = "RdBu", direction = 1, limits = c(-1, 1)) +
-        geom_couple(aes(colour = pd, size = rd), data = combined_table, curvature = 0.1) +
-        # Named values: an unnamed vector is matched by position to the levels that are
-        # present, which colours non-significant links as significant when a level is absent.
-        scale_size_manual(values = c("< 0.3" = 0.5, "0.3 - 0.6" = 1.5, ">= 0.6" = 3)) +
-        scale_colour_manual(values = c("< 0.01" = "#D95F02", "0.01 - 0.05" = "#1B9E77", ">= 0.05" = "#A2A2A288")) +
-        guides(
-          size = guide_legend(title = "Mantel's r", override.aes = list(colour = "grey35"), order = 2),
-          colour = guide_legend(title = "Mantel's p", override.aes = list(size = 3), order = 1),
-          fill = guide_colorbar(title = "Pearson's r", order = 3)
-        ) +
-        theme(
-          axis.text.x = element_text(size = 12, angle = 45, hjust = 1),
-          axis.text.y = element_text(size = 12),
-          legend.title = element_text(size = 12),
-          legend.text = element_text(size = 10)
-        )
-
-      MantCorr.Sn
-    })
-    outputOptions(output, "mantel_plot", suspendWhenHidden = TRUE)
+      mantel_plot_obj(plot_mantel(as.data.frame(env_all), combined_table))
+    }, error = function(e) {
+      mantel_plot_obj(NULL)
+      showNotification(paste("Mantel test failed:", conditionMessage(e)), type = "error", duration = 12)
+    }))
   })
+  output$mantel_plot <- renderPlot({
+    req(mantel_plot_obj())
+    p <- apply_palette(mantel_plot_obj(), input$palette)
+    print(p)
+  })
+  outputOptions(output, "mantel_plot", suspendWhenHidden = TRUE)
 
   # Suspend plot rendering when hidden (only render when tab is active)
   outputOptions(output, "rda_plot", suspendWhenHidden = TRUE)
@@ -327,36 +374,11 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
         {
           mode <- selected_analysis()
           req(mode)
-          pdf(file, width = 10, height = 8)
-
-          if (mode == "rda") {
-            req(reactiveValues_envfit$transenv)
-            e1 <- reactiveValues_envfit$transenv
-            e1$cal_ordination(method = "RDA", feature_sel = FALSE)
-            e1$trans_ordination(
-              adjust_arrow_length = input$adjust_arrow_length,
-              max_perc_env = input$max_perc_env
-            )
-            label_input <- if (input$rda_label == "None") NULL else input$rda_label
-            shape_input <- if (input$rda_shape == "None") NULL else input$rda_shape
-            e1$plot_ordination(
-              plot_color = input$rda_color,
-              plot_shape = shape_input,
-              env_text_size = input$rda_textsize,
-              taxa_text_size = input$rda_textsize,
-              add_sample_label = label_input,
-              point_size = input$rda_textsize
-            )
-          } else {
-            # For corr and mantel, notify user to use the browser's print/save function
-            plot.new()
-            text(0.5, 0.5, paste("Please use your browser's\nright-click > Save Image\nfor", mode, "plots"), cex = 1.5)
-          }
-
-          dev.off()
+          save_plot_pdf(file, apply_palette(switch(mode,
+            rda = rda_plot_obj(), corr = corr_plot_obj(), mantel = req(mantel_plot_obj())
+          ), input$palette))
         },
         error = function(e) {
-          try(dev.off(), silent = TRUE)
           showNotification(paste("Download failed:", e$message), type = "error")
         }
       )

@@ -1,7 +1,7 @@
 # Dendrogram Module Server
 # Handles hierarchical clustering and dendrogram visualization
 
-dendrogram_server <- function(input, output, session, final_physeq, analysis_ready) {
+dendrogram_server <- function(input, output, session, final_physeq, analysis_ready, count_physeq = function() NULL) {
   # Custom dendrogram function with adjustable label size
   dendrogram_phyloseq_custom <- function(phyloseq_obj, treatment = NULL, method = "bray",
                                          colors = "default", label_size = 2.5) {
@@ -55,14 +55,19 @@ dendrogram_server <- function(input, output, session, final_physeq, analysis_rea
   })
 
   # Dendrogram plot
-  output$dendrogramPlot <- renderPlot({
-    if (!analysis_ready() || is.null(final_physeq())) {
-      return(NULL)
+  dendrogram_plot_obj <- reactive({
+    req(analysis_ready(), final_physeq(), input$dend_method, input$dend_treatment, input$dend_label_size, input$dend_text_size)
+
+    # These indices are defined on individual reads, not on proportions
+    ps <- final_physeq()
+    if (input$dend_method %in% c("chao", "cao", "morisita")) {
+      ps <- count_physeq()
+      validate(need(!is.null(ps) && is_count_data(as(otu_table(ps), "matrix")),
+        "Chao, Cao and Morisita need raw read counts, but the uploaded data are already normalized."))
     }
-    req(input$dend_method, input$dend_treatment, input$dend_label_size, input$dend_text_size)
 
     dend <- dendrogram_phyloseq_custom(
-      phyloseq_obj = final_physeq(),
+      phyloseq_obj = ps,
       treatment = input$dend_treatment,
       method = input$dend_method,
       label_size = input$dend_label_size
@@ -78,6 +83,7 @@ dendrogram_server <- function(input, output, session, final_physeq, analysis_rea
 
     dend
   })
+  output$dendrogramPlot <- renderPlot(apply_palette(dendrogram_plot_obj(), input$palette))
 
   # Ensure UI elements render even when tab is hidden
   outputOptions(output, "dend_treatment_selector", suspendWhenHidden = FALSE)
@@ -91,20 +97,7 @@ dendrogram_server <- function(input, output, session, final_physeq, analysis_rea
     content = function(file) {
       tryCatch(
         {
-          req(final_physeq(), input$dend_method, input$dend_treatment, input$dend_label_size, input$dend_text_size)
-          dend <- dendrogram_phyloseq_custom(
-            phyloseq_obj = final_physeq(),
-            treatment = input$dend_treatment,
-            method = input$dend_method,
-            label_size = input$dend_label_size
-          )
-          dend <- dend + theme(
-            axis.text = element_text(size = input$dend_text_size),
-            axis.title = element_text(size = input$dend_text_size),
-            legend.text = element_text(size = input$dend_text_size),
-            legend.title = element_text(size = input$dend_text_size)
-          )
-          ggplot2::ggsave(file, plot = dend, width = 10, height = 8, device = "pdf")
+          save_plot_pdf(file, apply_palette(dendrogram_plot_obj(), input$palette))
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

@@ -160,7 +160,7 @@ abundance_server <- function(input, output, session, final_physeq, ordering_rule
         return(NULL)
       }
 
-      plot_result <- abundance_plot_obj()
+      plot_result <- apply_palette(abundance_plot_obj(), input$palette)
       return(plot_result)
     },
     width = 1200,
@@ -169,7 +169,7 @@ abundance_server <- function(input, output, session, final_physeq, ordering_rule
 
   output$abundancePlotStatic <- renderPlot(
     {
-      plot_result <- abundance_plot_obj()
+      plot_result <- apply_palette(abundance_plot_obj(), input$palette)
       return(plot_result)
     },
     width = 1200,
@@ -191,8 +191,7 @@ abundance_server <- function(input, output, session, final_physeq, ordering_rule
     content = function(file) {
       tryCatch(
         {
-          p <- abundance_plot_obj()
-          ggplot2::ggsave(file, plot = p, width = 12, height = 8, device = "pdf")
+          save_plot_pdf(file, apply_palette(abundance_plot_obj(), input$palette), width = 12)
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

@@ -1,7 +1,7 @@
 # Data Upload Module Server
 # Handles file uploads, demo data loading, and phyloseq object creation
 
-data_upload_server <- function(input, output, session, raw_physeq, ordering_rules, analysis_tabs, analysis_ready, telemetry = NULL) {
+data_upload_server <- function(input, output, session, raw_physeq, ordering_rules, analysis_tabs, analysis_ready, telemetry = NULL, reset_analysis = function() NULL) {
   # Ensure Upload button starts disabled; enable once files are ready
   shinyjs::disable("process_files")
 
@@ -14,6 +14,8 @@ data_upload_server <- function(input, output, session, raw_physeq, ordering_rule
       (!is.null(input$asv) && !is.null(input$tax) && !is.null(input$meta) &&
         !is.null(input$asv$datapath) && !is.null(input$tax$datapath) && !is.null(input$meta$datapath) &&
         nzchar(input$asv$datapath) && nzchar(input$tax$datapath) && nzchar(input$meta$datapath))
+
+    shinyjs::toggle("upload_hint", condition = !ready)
 
     if (isTRUE(processing())) {
       shinyjs::disable("process_files")
@@ -51,11 +53,9 @@ data_upload_server <- function(input, output, session, raw_physeq, ordering_rule
     }
     processing(TRUE)
     shinyjs::disable("process_files")
-    shinyjs::show("upload_spinner")
     on.exit(
       {
         processing(FALSE)
-        shinyjs::hide("upload_spinner")
       },
       add = TRUE
     )
@@ -229,6 +229,9 @@ data_upload_server <- function(input, output, session, raw_physeq, ordering_rule
       return()
     }
     for (w in v$warnings) showNotification(w, type = "warning", duration = 12)
+
+    # Results of a previously loaded dataset must not stay on the analysis tabs
+    reset_analysis()
 
     # Store raw phyloseq data (not final yet)
     raw_physeq(phy_obj)

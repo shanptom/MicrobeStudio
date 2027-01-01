@@ -11,6 +11,13 @@ alpha_diversity_server <- function(input, output, session, final_physeq, analysi
   })
   alpha_ps <- function() alpha_src()$ps
 
+  # Richness estimators count rare taxa, so they need reads and depend on depth
+  richness_idx <- c("Observed", "Chao1", "ACE", "Fisher")
+  need_counts <- function() {
+    validate(need(alpha_src()$source != "none" || !any(input$alpha_index %in% richness_idx),
+      "Observed, Chao1, ACE and Fisher need raw read counts, but the uploaded data are already normalized."))
+  }
+
   # Group selector
   output$alpha_group_selector <- renderUI({
     req(final_physeq())
@@ -58,16 +65,13 @@ alpha_diversity_server <- function(input, output, session, final_physeq, analysi
   })
 
   # Alpha diversity plot
-  output$alphaPlot <- renderPlot(width = 1200, height = 755, {
-    if (!analysis_ready() || is.null(final_physeq())) {
-      plot.new()
-      text(0.5, 0.5, "Waiting for data...", cex = 2)
-      return()
-    }
+  alpha_plot_obj <- reactive({
+    req(analysis_ready(), final_physeq())
     # Do not require flip checkbox to be TRUE; only ensure inputs exist
     req(input$alpha_index, input$alpha_beta_label_size)
 
     validate(need(length(input$alpha_index) > 0, "Please select at least one diversity index."))
+    need_counts()
 
     tryCatch(
       {
@@ -116,12 +120,10 @@ alpha_diversity_server <- function(input, output, session, final_physeq, analysi
             strip.text = element_text(size = input$alpha_beta_label_size)
           )
       },
-      error = function(e) {
-        plot.new()
-        text(0.5, 0.5, paste("Error:", e$message), cex = 1.5)
-      }
+      error = function(e) validate(need(FALSE, paste("Error:", e$message)))
     )
   })
+  output$alphaPlot <- renderPlot(width = 1200, height = 755, apply_palette(alpha_plot_obj(), input$palette))
 
   # Kruskal-Wallis statistical test for alpha diversity
   output$alpha_stats <- renderUI({
@@ -135,6 +137,7 @@ alpha_diversity_server <- function(input, output, session, final_physeq, analysi
 
     tryCatch(
       {
+        need_counts()
         ps <- alpha_ps()
         rich <- estimate_richness(ps, measures = input$alpha_index)
         meta <- as.data.frame(sample_data(ps))
@@ -165,7 +168,8 @@ alpha_diversity_server <- function(input, output, session, final_physeq, analysi
           class = "ui info message",
           div(class = "header", "Kruskal-Wallis Test"),
           tags$small("Non-parametric test for differences between groups"),
-          tags$ul(lapply(results, function(r) tags$li(r)))
+          tags$ul(lapply(results, function(r) tags$li(r))),
+          if (any(input$alpha_index %in% richness_idx)) tags$strong(depth_warning(sample_sums(ps), group_var))
         )
       },
       error = function(e) NULL
@@ -188,22 +192,7 @@ alpha_diversity_server <- function(input, output, session, final_physeq, analysi
     content = function(file) {
       tryCatch(
         {
-          req(final_physeq(), input$alpha_index)
-          scale_type <- if (isTRUE(input$flip_alpha)) "free_x" else "free"
-          if (!is.null(input$alpha_group) && input$alpha_group != "None") {
-            p <- plot_richness(alpha_ps(),
-              x = input$alpha_group,
-              measures = input$alpha_index, scales = scale_type
-            )
-          } else {
-            p <- plot_richness(alpha_ps(), measures = input$alpha_index, scales = scale_type)
-          }
-          p <- p + geom_point(size = 5, alpha = 0.7) + theme_minimal()
-          if (!is.null(input$alpha_colour) && input$alpha_colour != "None") {
-            p <- p + aes_string(color = input$alpha_colour)
-          }
-          if (isTRUE(input$flip_alpha)) p <- p + coord_flip()
-          ggplot2::ggsave(file, plot = p, width = 12, height = 8, device = "pdf")
+          save_plot_pdf(file, apply_palette(alpha_plot_obj(), input$palette), width = 12)
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")
@@ -219,6 +208,7 @@ alpha_diversity_server <- function(input, output, session, final_physeq, analysi
       tryCatch(
         {
           req(final_physeq(), input$alpha_index)
+          need_counts()
           rich <- estimate_richness(alpha_ps(), measures = input$alpha_index)
           rich$SampleID <- rownames(rich)
           utils::write.csv(rich, file, row.names = FALSE)

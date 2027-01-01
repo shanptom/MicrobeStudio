@@ -1,7 +1,7 @@
 # Filter Module Server
-# Handles taxonomic filtering, rarefaction, and TSS normalization
+# Handles taxonomic filtering and normalization
 
-filter_server <- function(input, output, session, raw_physeq, final_physeq, ordering_rules, analysis_ready, telemetry = NULL, count_physeq = NULL) {
+filter_server <- function(input, output, session, raw_physeq, final_physeq, ordering_rules, analysis_ready, telemetry = NULL, count_physeq = NULL, curve_physeq = NULL) {
   # Taxa filter UI - based on raw uploaded data
   output$taxa_filters <- renderUI({
     req(raw_physeq())
@@ -36,15 +36,17 @@ filter_server <- function(input, output, session, raw_physeq, final_physeq, orde
     ps <- raw_physeq()
     taxdf <- as.data.frame(tax_table(ps))
     ranks <- colnames(taxdf)
-    to_remove <- rep(FALSE, ntaxa(ps))
+    filters <- lapply(stats::setNames(ranks, ranks), function(r) input[[paste0("filter_", r)]])
+    found <- match_excluded_taxa(taxdf, filters)
+    to_remove <- found$remove
 
-    for (rank in ranks) {
-      vals <- input[[paste0("filter_", rank)]]
-      # Check if vals exists and has content
-      if (!is.null(vals) && length(vals) > 0 && nzchar(vals)) {
-        exclude_list <- trimws(unlist(strsplit(vals, ",")))
-        to_remove <- to_remove | taxdf[[rank]] %in% exclude_list
-      }
+    if (length(found$unmatched)) {
+      showNotification(paste("No taxa matched:", paste(found$unmatched, collapse = ", ")),
+        type = "warning", duration = 12)
+    }
+    if (all(to_remove)) {
+      showNotification("These filters would remove every taxon, so nothing was changed.", type = "error", duration = 10)
+      return()
     }
 
     # Apply filtering to raw data
@@ -56,12 +58,19 @@ filter_server <- function(input, output, session, raw_physeq, final_physeq, orde
     ordering_rules$Sample <- sample_names(ps)
 
     # Update raw_physeq with filtered data (not final yet - still needs normalization)
+    # Keep a record with the data: the filter boxes are cleared after each use
+    attr(ps, "applied_filters") <- c(
+      attr(raw_physeq(), "applied_filters"),
+      if (any(to_remove)) Filter(function(x) !is.null(x) && nzchar(x), filters)
+    )
     raw_physeq(ps)
 
+    showNotification(
+      sprintf("Filtering removed %d of %d taxa.", sum(to_remove), length(to_remove)),
+      type = if (any(to_remove)) "message" else "warning", duration = 8
+    )
     if (any(sample_sums(ps) == 0)) {
-      showNotification("Warning: some samples have zero reads after filtering.", type = "warning")
-    } else {
-      showNotification("Filtering applied successfully.", type = "message")
+      showNotification("Some samples have no reads left. They will be left out of the analysis.", type = "warning")
     }
   })
 
@@ -69,26 +78,35 @@ filter_server <- function(input, output, session, raw_physeq, final_physeq, orde
   observeEvent(input$go_analysis, {
     req(raw_physeq())
 
-    # Start with raw (possibly filtered) data
-    ps <- raw_physeq()
-
-    # Apply normalization if selected
-    if (input$doRarefy) {
-      ps <- rarefy_even_depth(ps,
-        sample.size = min(sample_sums(ps)),
-        rngseed = 123, replace = TRUE,
-        trimOTUs = TRUE, verbose = FALSE
-      )
-      showNotification("Rarefaction applied.", type = "message")
-    } else if (input$doTSS) {
-      ps <- transform_sample_counts(ps, function(x) x / sum(x))
-      showNotification("TSS normalization applied.", type = "message")
+    method <- if (is.null(input$normalization)) "tss" else input$normalization
+    counts <- raw_physeq()
+    res <- tryCatch(normalize_ps(counts, method), error = function(e) {
+      showNotification(paste("Normalization failed:", e$message), type = "error", duration = 12)
+      NULL
+    })
+    if (is.null(res)) return()
+    ps <- res$ps
+    if (length(res$dropped)) {
+      showNotification(paste("Left out samples without reads:", paste(res$dropped, collapse = ", ")),
+        type = "warning", duration = 12)
+      counts <- prune_samples(!sample_names(counts) %in% res$dropped, counts)
     }
 
-    # Keep integer counts for count-based methods (richness estimators, rarefaction curves)
-    if (!is.null(count_physeq)) {
-      count_physeq(if (isTRUE(input$doTSS) && !isTRUE(input$doRarefy)) raw_physeq() else ps)
+    if (method == "tss") {
+      showNotification("Normalized to relative abundance (TSS).", type = "message")
+    } else if (method == "rarefy") {
+      showNotification(sprintf("Rarefied to %s reads per sample.", format(min(sample_sums(ps)), big.mark = ",")), type = "message")
+    } else {
+      fold <- max(sample_sums(ps)) / min(sample_sums(ps))
+      if (fold >= 1.5) {
+        showNotification(sprintf("Not normalized: sequencing depth varies %.1f-fold between samples and will affect distances and clustering.", fold),
+          type = "warning", duration = 15)
+      }
     }
+
+    # Integer counts for richness estimators, and un-normalized counts for curves
+    if (!is.null(count_physeq)) count_physeq(if (method == "rarefy") ps else counts)
+    if (!is.null(curve_physeq)) curve_physeq(counts)
 
     # Create final_physeq (this triggers all analysis plots)
     final_physeq(ps)
@@ -105,19 +123,6 @@ filter_server <- function(input, output, session, raw_physeq, final_physeq, orde
     # Set analysis ready flag and switch to rarefaction tab
     analysis_ready(TRUE)
     session$sendCustomMessage("showTab", "rarefaction")
-  })
-
-  # Prevent both normalization methods from being selected
-  observeEvent(input$doRarefy, {
-    if (input$doRarefy && input$doTSS) {
-      updateCheckboxInput(session, "doTSS", value = FALSE)
-    }
-  })
-
-  observeEvent(input$doTSS, {
-    if (input$doTSS && input$doRarefy) {
-      updateCheckboxInput(session, "doRarefy", value = FALSE)
-    }
   })
 
   # Filter status display - rich data summary
@@ -179,12 +184,10 @@ filter_server <- function(input, output, session, raw_physeq, final_physeq, orde
         {
           req(raw_physeq())
           obj <- raw_physeq()
-          ranks <- colnames(tax_table(obj))
-          filters <- lapply(stats::setNames(ranks, ranks), function(r) input[[paste0("filter_", r)]])
           attr(obj, "microbestudio_provenance") <- make_provenance(list(
             export = "filtered phyloseq (before normalization)",
             n_samples = nsamples(obj), n_taxa = ntaxa(obj),
-            excluded_taxa_filters = Filter(function(x) !is.null(x) && nzchar(x), filters)
+            excluded_taxa_filters = attr(obj, "applied_filters")
           ))
           saveRDS(obj, file)
         },

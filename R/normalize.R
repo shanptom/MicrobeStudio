@@ -75,3 +75,25 @@ richness_source <- function(final_mat, count_mat = NULL) {
   if (!is.null(count_mat) && is_count_data(count_mat)) return("counts")
   "none"
 }
+
+#' Normalize a phyloseq object for between-sample comparisons.
+#' Samples without reads are dropped: they have no composition to compare.
+#' @param method "tss", "rarefy" or "none"
+#' @return list(ps, dropped = names of removed samples)
+normalize_ps <- function(ps, method = c("tss", "rarefy", "none"), seed = 123L) {
+  method <- match.arg(method)
+  empty <- phyloseq::sample_sums(ps) == 0
+  dropped <- phyloseq::sample_names(ps)[empty]
+  if (all(empty)) stop("No sample has any reads left.")
+  if (any(empty)) ps <- phyloseq::prune_samples(!empty, ps)
+  if (method != "none") {
+    m <- as(phyloseq::otu_table(ps), "matrix")
+    rows <- phyloseq::taxa_are_rows(ps)
+    if (!rows) m <- t(m)
+    new <- if (method == "tss") tss_counts(m) else rarefy_counts(m, seed = seed)$counts
+    ps <- phyloseq::prune_taxa(rownames(new), ps)
+    new <- new[phyloseq::taxa_names(ps), phyloseq::sample_names(ps), drop = FALSE]
+    phyloseq::otu_table(ps) <- phyloseq::otu_table(if (rows) new else t(new), taxa_are_rows = rows)
+  }
+  list(ps = ps, dropped = dropped)
+}

@@ -48,3 +48,29 @@ test_that("richness_source avoids normalised data", {
   expect_equal(richness_source(tss_counts(cts), NULL), "none")
   expect_equal(richness_source(tss_counts(cts), tss_counts(cts)), "none")
 })
+
+test_that("normalize_ps drops empty samples and keeps taxonomy aligned", {
+  skip_if_not_installed("phyloseq")
+  m <- matrix(c(10, 30, 60, 5, 0, 95, 0, 0, 0), 3, dimnames = list(c("t1", "t2", "t3"), c("s1", "s2", "s3")))
+  for (rows in c(TRUE, FALSE)) {
+    ps <- phyloseq::phyloseq(phyloseq::otu_table(if (rows) m else t(m), taxa_are_rows = rows),
+      phyloseq::tax_table(matrix(c("A", "B", "C"), 3, dimnames = list(rownames(m), "Genus"))),
+      phyloseq::sample_data(data.frame(g = 1:3, row.names = colnames(m))))
+    r <- normalize_ps(ps, "tss")
+    expect_equal(r$dropped, "s3")
+    expect_equal(unname(phyloseq::sample_sums(r$ps)), c(1, 1))
+    o <- as(phyloseq::otu_table(r$ps), "matrix"); if (!rows) o <- t(o)
+    expect_equal(o["t2", "s1"], 0.3)
+    expect_equal(length(unique(phyloseq::sample_sums(normalize_ps(ps, "rarefy")$ps))), 1)
+    expect_equal(unname(phyloseq::sample_sums(normalize_ps(ps, "none")$ps)), c(100, 100))
+  }
+})
+
+test_that("Jaccard is presence/absence whatever the normalization", {
+  skip_if_not_installed("phyloseq"); skip_if_not_installed("vegan")
+  m <- matrix(c(10, 30, 60, 5, 0, 95, 1, 1, 0), 3, dimnames = list(c("t1", "t2", "t3"), c("s1", "s2", "s3")))
+  ps <- phyloseq::phyloseq(phyloseq::otu_table(m, taxa_are_rows = TRUE),
+    phyloseq::sample_data(data.frame(g = 1:3, row.names = colnames(m))))
+  expect_equal(as.vector(beta_distance(ps, "jaccard")), c(1 / 3, 1 / 3, 2 / 3))
+  expect_equal(as.vector(beta_distance(normalize_ps(ps, "tss")$ps, "jaccard")), c(1 / 3, 1 / 3, 2 / 3))
+})
