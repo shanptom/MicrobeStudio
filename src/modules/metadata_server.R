@@ -25,26 +25,46 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     if (!is.null(telemetry)) {
       log_tool_usage(telemetry, session, "metadata_create_transenv")
     }
-    req(final_physeq(), input$numeric_cols)
+    req(final_physeq())
+    if (length(input$numeric_cols) == 0) {
+      showNotification("Select at least one numeric metadata column first.", type = "warning")
+      return()
+    }
 
-    dataset <- phyloseq2meco(final_physeq())
-    dataset$tidy_dataset()
-    dataset$cal_abund()
-    dataset$cal_betadiv()
-
-    # Get the full metadata data frame
-    meta_df <- as.data.frame(sample_data(final_physeq()))
-
-    # Find the numeric indices of the selected column names
-    selected_indices <- which(names(meta_df) %in% input$numeric_cols)
-
-    # Create the trans_env object using the indices
-    env_obj <- trans_env$new(dataset = dataset, env_cols = selected_indices)
-    reactiveValues_envfit$transenv <- env_obj
-
-    output$transenv_display <- renderPrint({
-      env_obj
+    withProgress(message = "Creating trans_env object", value = 0.1, {
+      tryCatch({
+        incProgress(0.1, detail = "Preparing abundance data")
+        dataset <- phyloseq2meco(final_physeq())
+        dataset$tidy_dataset()
+        dataset$cal_abund()
+        incProgress(0.3, detail = "Calculating distances")
+        dataset$cal_betadiv()
+        incProgress(0.3, detail = "Adding metadata")
+        selected_indices <- which(sample_variables(final_physeq()) %in% input$numeric_cols)
+        reactiveValues_envfit$transenv <- trans_env$new(dataset = dataset, env_cols = selected_indices)
+      }, error = function(e) {
+        showNotification(paste("Could not create the trans_env object:", conditionMessage(e)), type = "error", duration = 12)
+      })
     })
+  })
+
+  output$transenv_display <- renderPrint({
+    req(reactiveValues_envfit$transenv)
+  })
+
+  # Mantel by taxa: the two most abundant are preselected
+  mantel_default_rank <- function() {
+    ranks <- rank_names(final_physeq())
+    if ("Phylum" %in% ranks) "Phylum" else ranks[1]
+  }
+  output$mantel_taxa_selector <- renderUI({
+    req(final_physeq(), input$mantel_rank)
+    req(input$mantel_rank %in% rank_names(final_physeq()))
+    taxa <- taxa_by_abundance(final_physeq(), input$mantel_rank)
+    selectizeInput("mantel_taxa", "Taxa (most abundant first, up to 6):",
+      choices = taxa, selected = utils::head(taxa, 2), multiple = TRUE,
+      options = list(maxItems = 6, plugins = list("remove_button"))
+    )
   })
 
   # Visualization sidebar
@@ -142,7 +162,22 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
             class = "ui form",
             div(
               class = "field",
-              selectInput("mantel_group", "Group By:", choices = factor_vars, selected = factor_vars[1] %||% "None")
+              selectInput("mantel_by", "Compare:", choices = c("Sample groups" = "samples", "Taxa" = "taxa"), selected = "samples")
+            ),
+            conditionalPanel(
+              condition = "input.mantel_by == 'samples'",
+              div(
+                class = "field",
+                selectInput("mantel_group", "Group By:", choices = factor_vars, selected = factor_vars[1] %||% "None")
+              )
+            ),
+            conditionalPanel(
+              condition = "input.mantel_by == 'taxa'",
+              div(
+                class = "field",
+                selectInput("mantel_rank", "Taxonomic Rank:", choices = rank_names(final_physeq()), selected = mantel_default_rank())
+              ),
+              div(class = "field", uiOutput("mantel_taxa_selector"))
             ),
             actionButton("run_mantel_analysis", "Run Mantel Test", class = "ui primary button fluid")
           )
@@ -253,35 +288,44 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     dataset <- phyloseq2meco(final_physeq())
     dataset$tidy_dataset()
 
-    # Get group variable
-    group_col <- input$mantel_group
-    group_vals <- as.character(unique(stats::na.omit(sample_data(final_physeq())[[group_col]])))
-
-    # Get the full metadata data frame
-    meta_df <- as.data.frame(sample_data(final_physeq()))
-
-    # Find the numeric indices of the selected column names
-    selected_indices <- which(names(meta_df) %in% input$numeric_cols)
+    by_taxa <- identical(input$mantel_by, "taxa")
+    if (by_taxa) {
+      group_vals <- input$mantel_taxa
+      taxon <- sub("^[a-zA-Z]__", "", dataset$tax_table[[input$mantel_rank]])
+    } else {
+      group_col <- input$mantel_group
+      group_vals <- as.character(unique(stats::na.omit(sample_data(final_physeq())[[group_col]])))
+    }
+    selected_indices <- which(sample_variables(final_physeq()) %in% input$numeric_cols)
 
     if (length(selected_indices) < 2) {
       showNotification("Select at least two numeric columns for the Mantel plot.", type = "error")
       return(NULL)
     }
-
-    if (length(group_vals) < 2) {
-      showNotification("You need at least two groups to compare.", type = "error")
+    if (length(group_vals) < (if (by_taxa) 1 else 2)) {
+      showNotification(if (by_taxa) "Select at least one taxon." else "You need at least two groups to compare.", type = "error")
       return(NULL)
     }
 
     # A failed test must show a message, not end the user's session
-    tryCatch({
-      # Pre-allocate results
+    withProgress(message = "Running Mantel tests", value = 0, tryCatch({
       mantel_tables <- list()
+      too_few <- character(0)
 
       for (g in group_vals) {
+        incProgress(0.9 / length(group_vals), detail = g)
         d <- clone(dataset)
-        d$sample_table <- d$sample_table[d$sample_table[[group_col]] == g, ]
-        d$tidy_dataset()
+        if (by_taxa) {
+          # All samples, only this taxon: does its composition follow the variables?
+          d$tax_table <- d$tax_table[taxon == g, , drop = FALSE]
+        } else {
+          d$sample_table <- d$sample_table[which(d$sample_table[[group_col]] == g), , drop = FALSE]
+        }
+        d$tidy_dataset() # also drops samples where the taxon is absent
+        if (nrow(d$sample_table) < 3) {
+          too_few <- c(too_few, g)
+          next
+        }
         d$cal_betadiv()
 
         t <- trans_env$new(dataset = d, env_cols = selected_indices)
@@ -293,6 +337,10 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
         mantel_tables[[g]] <- x
       }
 
+      if (length(too_few)) {
+        showNotification(paste("Left out, fewer than 3 samples:", paste(too_few, collapse = ", ")), type = "warning", duration = 12)
+      }
+      if (!length(mantel_tables)) stop("no group has at least 3 samples.")
       combined_table <- do.call(rbind, mantel_tables)
 
       # The heatmap shows correlations across all samples, not just the first group
@@ -302,7 +350,7 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     }, error = function(e) {
       mantel_plot_obj(NULL)
       showNotification(paste("Mantel test failed:", conditionMessage(e)), type = "error", duration = 12)
-    })
+    }))
   })
   output$mantel_plot <- renderPlot({
     req(mantel_plot_obj())

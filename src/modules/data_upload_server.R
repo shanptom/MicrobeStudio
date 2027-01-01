@@ -15,6 +15,8 @@ data_upload_server <- function(input, output, session, raw_physeq, ordering_rule
         !is.null(input$asv$datapath) && !is.null(input$tax$datapath) && !is.null(input$meta$datapath) &&
         nzchar(input$asv$datapath) && nzchar(input$tax$datapath) && nzchar(input$meta$datapath))
 
+    shinyjs::toggle("upload_hint", condition = !ready)
+
     if (isTRUE(processing())) {
       shinyjs::disable("process_files")
     } else if (ready) {
@@ -51,11 +53,9 @@ data_upload_server <- function(input, output, session, raw_physeq, ordering_rule
     }
     processing(TRUE)
     shinyjs::disable("process_files")
-    shinyjs::show("upload_spinner")
     on.exit(
       {
         processing(FALSE)
-        shinyjs::hide("upload_spinner")
       },
       add = TRUE
     )

@@ -79,3 +79,12 @@ plot_mantel <- function(env, links) {
       legend.key.width = ggplot2::unit(28, "pt")
     )
 }
+
+#' Taxa at one rank, most abundant first. Unassigned taxa are left out.
+taxa_by_abundance <- function(ps, rank) {
+  name <- as.character(as(phyloseq::tax_table(ps), "matrix")[, rank])
+  name <- sub("^[a-zA-Z]__", "", trimws(name))
+  total <- tapply(phyloseq::taxa_sums(ps), name, sum) # drops NA names
+  total <- total[nzchar(names(total)) & total > 0]
+  names(sort(total, decreasing = TRUE))
+}

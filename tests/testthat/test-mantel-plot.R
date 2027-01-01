@@ -23,3 +23,11 @@ test_that("the plot is an upper triangle and link colours keep their meaning", {
   expect_setequal(b$data[[4]]$linewidth, c(0.7, 1.6, 3))
   expect_error(plot_mantel(env["A"], links), "at least two")
 })
+
+test_that("taxa are listed by abundance without prefixes or unassigned names", {
+  skip_if_not_installed("phyloseq")
+  m <- matrix(c(1, 1, 50, 9, 5, 0), 6, 2, dimnames = list(paste0("t", 1:6), c("s1", "s2")))
+  tx <- matrix(c("p__A", "p__A", "B", NA, "p__", "C"), dimnames = list(rownames(m), "Phylum"))
+  ps <- phyloseq::phyloseq(phyloseq::otu_table(m, taxa_are_rows = TRUE), phyloseq::tax_table(tx))
+  expect_equal(taxa_by_abundance(ps, "Phylum"), c("B", "A"))
+})

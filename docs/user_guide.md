@@ -157,7 +157,7 @@ Rarefaction curves always use the counts from before normalization. Richness ind
 3. **Choose Analysis Type**:
     - **RDA (Redundancy Analysis)**: Quantify variation explained by metadata
     - **Correlation**: Direct relationships between genera and variables
-    - **Mantel Test**: Distance-based correlations
+    - **Mantel Test**: Distance-based correlations. Compare **sample groups** (does the community follow each variable within each group?) or **taxa** (does each taxon's composition follow each variable across all samples?)
 
 > **⚠️ Critical**: Only select columns with numeric data. Text or factor data will cause errors.
 

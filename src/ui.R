@@ -26,6 +26,7 @@ ui <- semanticPage(
     tags$link(rel = "icon", type = "image/png", href = "favicon.png"),
     tags$link(rel = "stylesheet", href = "custom_semantic.css"),
     tags$script(src = "dropdowns.js"),
+    tags$script(src = "busy-buttons.js"),
     tags$link(
       rel = "stylesheet",
       href = "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap"
@@ -640,7 +641,7 @@ ui <- semanticPage(
           class = "four wide column",
           div(
             class = "ui segment sidebar-segment",
-            h3("Data Input"),
+            h3("Your Data"),
             div(
               class = "ui form",
               # Custom Semantic UI File Upload - Count Table
@@ -762,15 +763,11 @@ ui <- semanticPage(
               ),
               div(class = "ui divider"),
 
-              # Action button to process uploaded files + inline loader
-              div(
-                style = "display: flex; align-items: center; gap: 0.75rem;",
-                actionButton("process_files", "Upload Files", class = "ui primary button"),
-                div(id = "upload_spinner", class = "ui active inline loader", style = "display: none;")
-              )
+              actionButton("process_files", "Upload Files", class = "ui primary button fluid upload-main-btn"),
+              tags$small(id = "upload_hint", class = "text-muted", "Choose all three tables, or one phyloseq or BIOM file, to continue.")
             ),
             div(class = "ui divider"),
-            h4("Load Demo Data"),
+            h4("No data yet? Try a demo"),
             div(
               class = "ui form",
               div(
@@ -782,7 +779,7 @@ ui <- semanticPage(
                   )
                 )
               ),
-              actionButton("load_demo", "Load Demo Data", class = "ui button fluid", style = "background: linear-gradient(135deg, #f0f4ff, #e8eeff); color: #0066cc; border: 1px solid rgba(0,102,204,0.3); font-weight: 600;")
+              actionButton("load_demo", "Load Demo Data", class = "ui button fluid demo-btn")
             ),
             div(class = "ui divider"),
             # Delete My Data section
