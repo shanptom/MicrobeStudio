@@ -123,7 +123,7 @@ alpha_diversity_server <- function(input, output, session, final_physeq, analysi
       error = function(e) validate(need(FALSE, paste("Error:", e$message)))
     )
   })
-  output$alphaPlot <- renderPlot(width = 1200, height = 755, alpha_plot_obj())
+  output$alphaPlot <- renderPlot(width = 1200, height = 755, apply_palette(alpha_plot_obj(), input$palette))
 
   # Kruskal-Wallis statistical test for alpha diversity
   output$alpha_stats <- renderUI({
@@ -192,7 +192,7 @@ alpha_diversity_server <- function(input, output, session, final_physeq, analysi
     content = function(file) {
       tryCatch(
         {
-          save_plot_pdf(file, alpha_plot_obj(), width = 12)
+          save_plot_pdf(file, apply_palette(alpha_plot_obj(), input$palette), width = 12)
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

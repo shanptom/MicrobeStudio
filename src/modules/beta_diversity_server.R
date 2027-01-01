@@ -151,7 +151,7 @@ beta_diversity_server <- function(input, output, session, final_physeq, show_tsn
 
     p
   })
-  output$betaPlot <- renderPlot(beta_plot_obj())
+  output$betaPlot <- renderPlot(apply_palette(beta_plot_obj(), input$palette))
 
   # Ordination info text (uses cached ordination result)
   output$ordination_info <- renderText({
@@ -424,7 +424,8 @@ beta_diversity_server <- function(input, output, session, final_physeq, show_tsn
   })
 
   # t-SNE plot
-  output$tsne_plot <- renderPlot({
+  # Separate from drawing, so changing colours does not repeat the t-SNE
+  tsne_plot_obj <- reactive({
     req(input$run_tsne)
 
     if (!analysis_ready() || is.null(final_physeq())) {
@@ -449,6 +450,7 @@ beta_diversity_server <- function(input, output, session, final_physeq, show_tsn
     )
     p
   })
+  output$tsne_plot <- renderPlot(apply_palette(tsne_plot_obj(), input$palette))
 
   # t-SNE event handlers
   observeEvent(input$run_tsne, {
@@ -514,7 +516,7 @@ beta_diversity_server <- function(input, output, session, final_physeq, show_tsn
     content = function(file) {
       tryCatch(
         {
-          save_plot_pdf(file, beta_plot_obj())
+          save_plot_pdf(file, apply_palette(beta_plot_obj(), input$palette))
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

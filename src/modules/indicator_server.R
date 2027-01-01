@@ -86,7 +86,7 @@ indicator_server <- function(input, output, session, final_physeq, analysis_read
     }
     results <- indicator_results()
     req(results$plot)
-    results$plot
+    apply_palette(results$plot, input$palette)
   })
 
   # Indicator table
@@ -114,7 +114,7 @@ indicator_server <- function(input, output, session, final_physeq, analysis_read
         {
           results <- indicator_results()
           req(results$plot)
-          save_plot_pdf(file, results$plot)
+          save_plot_pdf(file, apply_palette(results$plot, input$palette))
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

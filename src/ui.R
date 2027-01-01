@@ -25,6 +25,7 @@ ui <- semanticPage(
   tags$head(
     tags$link(rel = "icon", type = "image/png", href = "favicon.png"),
     tags$link(rel = "stylesheet", href = "custom_semantic.css"),
+    tags$script(src = "dropdowns.js"),
     tags$link(
       rel = "stylesheet",
       href = "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap"
@@ -136,6 +137,9 @@ ui <- semanticPage(
             return;
           }
 
+          // The palette picker belongs to the plot tabs
+          $('#palette-bar').toggle(['rarefaction','abundance','alpha','dendrogram','ordination','metadata','regression','indicator'].includes(tabId));
+
           // Hide all tabs using CSS class (keeps them rendered)
           $('.main-container').addClass('hidden-tab');
 
@@ -172,24 +176,6 @@ ui <- semanticPage(
                   $('html, body').scrollTop(0);
                   $('#manual').scrollTop(0);
                 } catch(e) {}
-              }
-              // Re-initialize accordions when switching tabs to ensure bindings
-              var $allAcc = $('.ui.accordion');
-              if ($allAcc.length) {
-                try { $allAcc.accordion('refresh'); } catch(e) {}
-                try { $allAcc.accordion({ exclusive: false, collapsible: true, active: false }); } catch(e) {}
-              }
-              if (tabId === 'ordination') {
-                var $acc = $('#ordination_accordion');
-                // Ensure no panel is forced open
-                $acc.find('.title, .content').removeClass('active');
-                setTimeout(function(){
-                  try {
-                    $acc.accordion('close', 0);
-                    $acc.accordion('close', 1);
-                    $acc.accordion('close', 2);
-                  } catch(e) {}
-                }, 20);
               }
             }, 50);
           }
@@ -326,6 +312,17 @@ ui <- semanticPage(
   # Main content area (below fixed menu)
   div(
     style = "margin-top: 60px;",
+
+    # Colour palette shared by every plot
+    div(
+      id = "palette-bar", style = "display: none;",
+      tags$label(`for` = "palette", "Plot colours"),
+      selectizeInput("palette", NULL,
+        choices = c(stats::setNames(names(app_palettes), vapply(app_palettes, `[[`, "", "label")), "Original colours" = "original"),
+        selected = "okabe", width = "300px",
+        options = list(render = I(palette_menu_js()))
+      )
+    ),
 
     # ============================================================
     # HOME TAB (REDESIGNED)
@@ -1113,17 +1110,17 @@ ui <- semanticPage(
             div(
               class = "ui styled accordion",
               div(
-                class = "title",
+                class = "active title",
                 tags$i(class = "dropdown icon"),
                 "Ordination Settings"
               ),
               div(
-                class = "content",
+                class = "active content",
                 div(
                   class = "ui form",
                   div(
                     class = "field",
-                    label("Distance Method", `data-tooltip` = "Bray-Curtis: abundance-based. Jaccard: presence/absence. UniFrac: phylogenetic (requires tree). Jaccard, unweighted UniFrac, Canberra and binomial need rarefied data when depth varies.", `data-position` = "right center"),
+                    tags$label("Distance Method", `data-tooltip` = "Bray-Curtis: abundance-based. Jaccard: presence/absence. UniFrac: phylogenetic (requires tree). Jaccard, unweighted UniFrac, Canberra and binomial need rarefied data when depth varies.", `data-position` = "right center"),
                     selectInput("beta_dist", NULL,
                       choices = c(
                         "bray", "unifrac", "wunifrac", "jaccard", "dpcoa", "jsd",
@@ -1280,7 +1277,7 @@ ui <- semanticPage(
               class = "ui form",
               div(
                 class = "field",
-                label("Distance Method", `data-tooltip` = "Bray-Curtis: abundance-based. Jaccard: presence/absence. UniFrac: phylogenetic (requires tree). Jaccard, unweighted UniFrac, Canberra and binomial need rarefied data when depth varies.", `data-position` = "right center"),
+                tags$label("Distance Method", `data-tooltip` = "Bray-Curtis: abundance-based. Jaccard: presence/absence. UniFrac: phylogenetic (requires tree). Jaccard, unweighted UniFrac, Canberra and binomial need rarefied data when depth varies.", `data-position` = "right center"),
                 selectInput("permanova_dist", NULL,
                   choices = c(
                     "bray", "unifrac", "wunifrac", "jaccard", "dpcoa", "jsd",
@@ -1295,7 +1292,7 @@ ui <- semanticPage(
                 class = "two fields",
                 div(
                   class = "field",
-                  label("Permutations", `data-tooltip` = "999 is standard for most analyses. Use 9999 for publication-quality results.", `data-position` = "right center"),
+                  tags$label("Permutations", `data-tooltip` = "999 is standard for most analyses. Use 9999 for publication-quality results.", `data-position` = "right center"),
                   numericInput("permanova_permutations", NULL, value = 999, min = 99, step = 100)
                 ),
                 div(

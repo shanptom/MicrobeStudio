@@ -83,7 +83,7 @@ dendrogram_server <- function(input, output, session, final_physeq, analysis_rea
 
     dend
   })
-  output$dendrogramPlot <- renderPlot(dendrogram_plot_obj())
+  output$dendrogramPlot <- renderPlot(apply_palette(dendrogram_plot_obj(), input$palette))
 
   # Ensure UI elements render even when tab is hidden
   outputOptions(output, "dend_treatment_selector", suspendWhenHidden = FALSE)
@@ -97,7 +97,7 @@ dendrogram_server <- function(input, output, session, final_physeq, analysis_rea
     content = function(file) {
       tryCatch(
         {
-          save_plot_pdf(file, dendrogram_plot_obj())
+          save_plot_pdf(file, apply_palette(dendrogram_plot_obj(), input$palette))
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

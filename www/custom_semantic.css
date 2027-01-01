@@ -2829,3 +2829,16 @@ textarea {
     filter: blur(0);
   }
 }
+/* Dropdown menus sit above the page and the fixed navigation bar */
+body > .selectize-dropdown { z-index: 2000; background: #fff; }
+
+/* Plot colour picker, shared by all plot tabs */
+#palette-bar {
+  display: flex; /* left side: pop-up messages cover the top right corner */
+  padding: 0.75rem 1.75rem 0;
+  font-size: 0.9rem;
+}
+#palette-bar .selectize-input { padding: 0.4rem 2rem 0.4rem 0.75rem; min-height: 0; }
+#palette-bar > label { margin-right: 0.6rem; font-weight: 600; align-self: center; }
+#palette-bar .form-group { margin: 0; }
+.palette-dot { display: inline-block; width: 0.8em; height: 0.8em; margin-right: 2px; border-radius: 50%; }

@@ -94,6 +94,9 @@ regression_server <- function(input, output, session, final_physeq, analysis_rea
     # Remove prefix like x__ from the last taxon (e.g., c__ from c__Bacilli)
     last_taxon <- sub("^[a-zA-Z]__", "", last_taxon)
 
+    line_cols <- if (isTRUE(input$palette %in% names(app_palettes))) rep(palette_colours(input$palette, 1), 2) else c("#2A0E3C", "#A87CA0")
+    # One band colour is shared by all groups, so keep it neutral when grouped
+    if (!is.null(group_val)) line_cols[2] <- "grey70"
     p <- env_obj$plot_scatterfit(
       x = lineage_vector,
       y = input$env_var,
@@ -101,8 +104,8 @@ regression_server <- function(input, output, session, final_physeq, analysis_rea
       type = "lm",
       point_size = input$point_size,
       point_alpha = 1,
-      line_color = "#2A0E3C",
-      line_se_color = "#A87CA0",
+      line_color = line_cols[1],
+      line_se_color = line_cols[2],
       label.x.npc = "left", label.y.npc = "top",
       x_axis_title = last_taxon,
       y_axis_title = input$env_var
@@ -118,7 +121,7 @@ regression_server <- function(input, output, session, final_physeq, analysis_rea
     p
   })
   output$regression_plot <- renderPlot({
-    p <- regression_plot_obj()
+    p <- apply_palette(regression_plot_obj(), input$palette)
     print(p)
   })
 
@@ -137,7 +140,7 @@ regression_server <- function(input, output, session, final_physeq, analysis_rea
     content = function(file) {
       tryCatch(
         {
-          save_plot_pdf(file, regression_plot_obj())
+          save_plot_pdf(file, apply_palette(regression_plot_obj(), input$palette))
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

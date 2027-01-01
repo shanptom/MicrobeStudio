@@ -211,7 +211,7 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     )
   })
   output$rda_plot <- renderPlot({
-    p <- rda_plot_obj()
+    p <- apply_palette(rda_plot_obj(), input$palette)
     print(p)
   })
 
@@ -239,7 +239,7 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
     )
   })
   output$corr_plot <- renderPlot({
-    p <- corr_plot_obj()
+    p <- apply_palette(corr_plot_obj(), input$palette)
     print(p)
   })
 
@@ -322,7 +322,8 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
   })
   output$mantel_plot <- renderPlot({
     req(mantel_plot_obj())
-    print(mantel_plot_obj())
+    p <- apply_palette(mantel_plot_obj(), input$palette)
+    print(p)
   })
   outputOptions(output, "mantel_plot", suspendWhenHidden = TRUE)
 
@@ -341,9 +342,9 @@ metadata_server <- function(input, output, session, final_physeq, reactiveValues
         {
           mode <- selected_analysis()
           req(mode)
-          save_plot_pdf(file, switch(mode,
+          save_plot_pdf(file, apply_palette(switch(mode,
             rda = rda_plot_obj(), corr = corr_plot_obj(), mantel = req(mantel_plot_obj())
-          ))
+          ), input$palette))
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")

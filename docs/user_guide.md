@@ -188,6 +188,7 @@ Rarefaction curves always use the counts from before normalization. Richness ind
 
 - **Tooltips**: Hover over inputs for contextual help
 - **Manual Ordering**: Use comma-separated values for custom sample order
+- **Plot colours**: The picker at the top of every plot tab sets one palette for all plots and their PDFs. The default is colour-blind safe
 - **Dynamic Updates**: Plots refresh automatically with new selections
 
 ### Performance Optimization

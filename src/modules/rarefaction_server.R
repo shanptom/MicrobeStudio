@@ -97,7 +97,7 @@ rarefaction_server <- function(input, output, session, final_physeq, analysis_re
         legend.position = "none"
       )
   })
-  output$rarefactionPlot <- renderPlot(rarefaction_plot_obj())
+  output$rarefactionPlot <- renderPlot(apply_palette(rarefaction_plot_obj(), input$palette))
 
   # Ensure UI elements render even when tab is hidden
   outputOptions(output, "rarefaction_color_selector", suspendWhenHidden = FALSE)
@@ -113,7 +113,7 @@ rarefaction_server <- function(input, output, session, final_physeq, analysis_re
     content = function(file) {
       tryCatch(
         {
-          save_plot_pdf(file, rarefaction_plot_obj())
+          save_plot_pdf(file, apply_palette(rarefaction_plot_obj(), input$palette))
         },
         error = function(e) {
           showNotification(paste("Download failed:", e$message), type = "error")
